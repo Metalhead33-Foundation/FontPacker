@@ -47,6 +47,7 @@ const QStringList& generationOnlyKeys()
 	static const QStringList keys = {
 		MODE_KEY, TYPE_KEY, DIST_KEY, INTERNAL_PROCESS_SIZE_KEY, PADDING_KEY,
 		SAMPLES_TO_CHECK_X_KEY, SAMPLES_TO_CHECK_Y_KEY, CHAR_MIN_KEY, CHAR_MAX_KEY,
+		GLYPH_MIN_KEY, GLYPH_MAX_KEY, ALL_GLYPHS_KEY,
 		FORCE_RASTER_KEY, INVERT_KEY, GAMMA_CORRECT_KEY, MIDPOINT_ADJUSTMENT_KEY,
 		MAXIMIZE_INSTEAD_OF_AVERAGE_KEY, MSDFGEN_COLOURING
 	};
@@ -149,6 +150,35 @@ void inspectFontFace(const QByteArray& bytes, QTextStream& out)
 		out << ' ' << QString::fromLatin1(it.key()) << ':' << it.value().size();
 	}
 	out << '\n';
+	if(face.version >= 5) {
+		out << "style=\"" << face.styleName << "\" postScript=\"" << face.postScriptName << "\""
+			<< " weightClass=" << face.weightClass
+			<< " widthClass=" << face.widthClass
+			<< " styleFlags=0x" << QString::number(face.styleFlags, 16)
+			<< " faceFlags=0x" << QString::number(face.faceFlags, 16)
+			<< " numGlyphs=" << face.numGlyphs << '\n';
+		out << "bbox=(" << formatFloat(face.bboxMinX) << ", " << formatFloat(face.bboxMinY)
+			<< ", " << formatFloat(face.bboxMaxX) << ", " << formatFloat(face.bboxMaxY) << ")"
+			<< " underline=(" << formatFloat(face.underlinePosition) << ", " << formatFloat(face.underlineThickness) << ")"
+			<< " maxAdvanceWH=(" << formatFloat(face.maxAdvanceWidth) << ", " << formatFloat(face.maxAdvanceHeight) << ")"
+			<< " charmap=(" << face.charmapPlatformId << ", " << face.charmapEncodingId << ")" << '\n';
+		out << "typographic xHeight=" << formatFloat(face.xHeight)
+			<< " capHeight=" << formatFloat(face.capHeight)
+			<< " strikeout=(" << formatFloat(face.strikeoutPosition) << ", " << formatFloat(face.strikeoutSize) << ")"
+			<< " caret=(" << formatFloat(face.caretRise) << ", " << formatFloat(face.caretRun) << ", " << formatFloat(face.caretOffset) << ")"
+			<< " lineGap=(" << formatFloat(face.horizontalLineGap) << ", " << formatFloat(face.verticalLineGap) << ")"
+			<< " clipping=(" << formatFloat(face.horizontalClippingAscent) << ", " << formatFloat(face.horizontalClippingDescent) << ")"
+			<< " vertical=(" << formatFloat(face.verticalAscender) << ", " << formatFloat(face.verticalDescender) << ")" << '\n';
+		out << "variationAxes=" << face.variationAxes.size()
+			<< " namedInstances=" << face.namedInstances.size()
+			<< " localizedNames=" << face.localizedNames.size()
+			<< " bitmapStrikes=" << face.bitmapStrikes.size()
+			<< " trackKerning=" << face.trackKerning.size()
+			<< " variationSelectors=" << face.variationSelectorGlyphs.size() << '\n';
+		out << "glyphMappings codePoint=" << face.codePointToGlyphIndex.size()
+			<< " reverse=" << face.glyphToCodePoints.size()
+			<< " extraGlyphs=" << face.glyphCharacters.size() << '\n';
+	}
 	out << "glyphs=" << face.storedCharacters.size() << '\n';
 	for(auto it = std::begin(face.storedCharacters); it != std::end(face.storedCharacters); ++it) {
 		const StoredCharacter& glyph = it.value();
@@ -163,8 +193,15 @@ void inspectFontFace(const QByteArray& bytes, QTextStream& out)
 			<< " advance=(" << formatFloat(glyph.advance_x) << ", " << formatFloat(glyph.advance_y) << ")"
 			<< " metric=" << formatFloat(glyph.metricWidth) << 'x' << formatFloat(glyph.metricHeight)
 			<< " @" << formatFloat(glyph.horiBearingX) << ',' << formatFloat(glyph.horiBearingY)
-			<< " horiAdvance=" << formatFloat(glyph.horiAdvance)
-			<< " sdf=" << glyph.sdf.size() << "B\n";
+			<< " horiAdvance=" << formatFloat(glyph.horiAdvance);
+		if(face.version >= 5) {
+			out << " gid=" << glyph.glyphIndex
+				<< " ink=(" << formatFloat(glyph.inkMinX) << ", " << formatFloat(glyph.inkMinY)
+				<< ", " << formatFloat(glyph.inkMaxX) << ", " << formatFloat(glyph.inkMaxY) << ")"
+				<< " linear=(" << formatFloat(glyph.linearHoriAdvance) << ", " << formatFloat(glyph.linearVertAdvance) << ")"
+				<< " name=\"" << glyph.glyphName << "\"";
+		}
+		out << " sdf=" << glyph.sdf.size() << "B\n";
 	}
 }
 

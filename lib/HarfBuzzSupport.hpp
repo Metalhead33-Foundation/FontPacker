@@ -127,6 +127,46 @@ KerningMap computeKerning(hb_face_t* face,
                           const QMap<uint32_t, uint32_t>& charcodeToGlyphIndex,
                           uint32_t emPixels);
 
+/**
+ * @brief Extract the HarfBuzz typographic metrics for a face.
+ *
+ * Queries `hb_ot_metrics_get_position()` with the font scale set to
+ * `emPixels * 64` (1/64 pixel precision) and returns the found values in
+ * pixels at `em = emPixels`. Keys are 4-byte HarfBuzz metric tags, e.g.
+ * `"xhgt"` (x-height), `"cpht"` (cap height), `"undo"`/`"unds"` (underline),
+ * `"stro"`/`"strs"` (strikeout), `"sbxs"`...`"spyo"` (sub/superscript),
+ * `"hcrs"`/`"hcrn"`/`"hcof"` (caret), `"hlgp"`/`"vlgp"` (line gaps),
+ * `"hcla"`/`"hcld"` (clipping).
+ * @param face HarfBuzz face; may be `nullptr`.
+ * @param emPixels Em size in pixels (`L - P`).
+ * @return Map of metric tag to value in pixels; missing metrics are omitted.
+ */
+QMap<QByteArray, float> extractTypographicMetrics(hb_face_t* face, uint32_t emPixels);
+
+/**
+ * @brief Extract variable-font axes and named instances.
+ * @param face HarfBuzz face; may be `nullptr`.
+ * @param axes Appended variation axes (in font order).
+ * @param instances Appended named instances (in font order).
+ */
+void extractVariationData(hb_face_t* face,
+                          QList<VariationAxis>& axes,
+                          QList<NamedInstance>& instances);
+
+/**
+ * @brief Extract every localized entry of the OpenType `name` table.
+ * @param face HarfBuzz face; may be `nullptr`.
+ * @return Localized names sorted by name ID, language and text.
+ */
+QList<LocalizedName> extractLocalizedNames(hb_face_t* face);
+
+/**
+ * @brief Extract Unicode variation-sequence (cmap format 14) mappings.
+ * @param face HarfBuzz face; may be `nullptr`.
+ * @return Map of variation selector -> (base code point -> variation glyph).
+ */
+QMap<uint32_t, QMap<uint32_t, uint32_t>> extractVariationSelectorGlyphs(hb_face_t* face);
+
 }
 
 #endif // HARFBUZZSUPPORT_HPP

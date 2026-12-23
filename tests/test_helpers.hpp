@@ -61,6 +61,82 @@ inline PreprocessedFontFace makeFace(uint32_t version = 3, const QString& family
 	return face;
 }
 
+inline PreprocessedFontFace makeExtendedFace()
+{
+	PreprocessedFontFace face = makeFace(5);
+	face.styleName = QStringLiteral("Book");
+	face.postScriptName = QStringLiteral("Test-Book");
+	face.styleFlags = 1;
+	face.numGlyphs = 128;
+	face.faceFlags = 0x1234;
+	face.weightClass = 700;
+	face.widthClass = 5;
+	face.charmapPlatformId = 3;
+	face.charmapEncodingId = 1;
+	face.charmapEncoding = 0x554E4943;
+	face.bboxMinX = -12.0f;
+	face.bboxMinY = -24.0f;
+	face.bboxMaxX = 100.0f;
+	face.bboxMaxY = 90.0f;
+	face.underlinePosition = -6.0f;
+	face.underlineThickness = 2.5f;
+	face.maxAdvanceWidth = 120.0f;
+	face.maxAdvanceHeight = 150.0f;
+	face.xHeight = 30.0f;
+	face.capHeight = 42.0f;
+	face.strikeoutPosition = 20.0f;
+	face.strikeoutSize = 3.0f;
+	face.subscriptXSize = 4.0f;
+	face.subscriptYSize = 5.0f;
+	face.subscriptXOffset = 1.0f;
+	face.subscriptYOffset = -2.0f;
+	face.superscriptXSize = 6.0f;
+	face.superscriptYSize = 7.0f;
+	face.superscriptXOffset = 8.0f;
+	face.superscriptYOffset = 9.0f;
+	face.caretRise = 1.5f;
+	face.caretRun = 2.5f;
+	face.caretOffset = 3.5f;
+	face.horizontalLineGap = 4.5f;
+	face.verticalLineGap = 5.5f;
+	face.horizontalClippingAscent = 6.5f;
+	face.horizontalClippingDescent = 7.5f;
+	face.verticalAscender = 8.5f;
+	face.verticalDescender = -9.5f;
+
+	face.variationAxes.append(VariationAxis{QByteArrayLiteral("wght"), QStringLiteral("Weight"), 100.0f, 400.0f, 900.0f, 1});
+	face.namedInstances.append(NamedInstance{QStringLiteral("Bold"), QStringLiteral("Test-Bold"), {700.0f}});
+	face.localizedNames.append(LocalizedName{1, QStringLiteral("en"), QStringLiteral("Test")});
+	face.localizedNames.append(LocalizedName{2, QStringLiteral("hu"), QStringLiteral("Teszt")});
+	face.bitmapStrikes.append(BitmapStrike{12.0f, 13.0f, 8.0f, 14.0f, 9.5f});
+	face.trackKerning.append(TrackKerningSample{-1.0f, -0.5f});
+	face.variationSelectorGlyphs.insert(0xFE0F, {{0x2764, 42}});
+	face.codePointToGlyphIndex.insert(0x41, 5);
+	face.glyphToCodePoints.insert(5, {0x41, 0x61});
+
+	StoredCharacter glyph = makeGlyph();
+	glyph.glyphIndex = 5;
+	glyph.linearHoriAdvance = 12.5f;
+	glyph.linearVertAdvance = 0.5f;
+	glyph.inkMinX = -1.0f;
+	glyph.inkMinY = 0.0f;
+	glyph.inkMaxX = 9.0f;
+	glyph.inkMaxY = 10.0f;
+	glyph.glyphName = QStringLiteral("A");
+	face.storedCharacters.insert(0x41, glyph);
+
+	StoredCharacter extra = makeGlyph();
+	extra.glyphIndex = 7;
+	extra.glyphName = QStringLiteral("fi");
+	extra.inkMinX = 0.0f;
+	extra.inkMinY = 0.0f;
+	extra.inkMaxX = 15.0f;
+	extra.inkMaxY = 11.0f;
+	extra.sdf = QByteArray::fromHex("0405");
+	face.glyphCharacters.insert(7, extra);
+	return face;
+}
+
 inline QByteArray fontToBinary(const PreprocessedFontFace& face)
 {
 	QByteArray bytes;

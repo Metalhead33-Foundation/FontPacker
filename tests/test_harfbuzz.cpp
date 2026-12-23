@@ -277,7 +277,7 @@ TEST_CASE("Missing font file yields no HarfBuzz tables", "[harfbuzz]")
 	CHECK(HarfBuzzSupport::computeKerning(nullptr, {}, 100).isEmpty());
 }
 
-TEST_CASE("processFont stores HarfBuzz tables and extracts OpenType kerning", "[harfbuzz][v4][font]")
+TEST_CASE("processFont stores HarfBuzz tables and extracts OpenType kerning", "[harfbuzz][v5][font]")
 {
 	const QString path = testFontPath();
 	if(path.isEmpty()) SKIP("No system test font available.");
@@ -308,11 +308,36 @@ TEST_CASE("processFont stores HarfBuzz tables and extracts OpenType kerning", "[
 	context.processFont(face, args);
 
 	CHECK(face.version == PreprocessedFontFace::CURRENT_VERSION);
-	CHECK(face.version == 4u);
+	CHECK(face.version == 5u);
 	CHECK(face.hasOpenTypeTables());
 	CHECK(face.openTypeTables.contains(QByteArrayLiteral("cmap")));
 	CHECK(face.storedCharacters.contains(0x41));
 	CHECK(face.storedCharacters.contains(0x56));
+
+	// Version 5 face metadata and mappings.
+	CHECK(face.numGlyphs > 0);
+	CHECK(face.faceFlags != 0);
+	CHECK(face.weightClass > 0);
+	CHECK(face.widthClass > 0);
+	CHECK_FALSE(face.styleName.isEmpty());
+	CHECK_FALSE(face.postScriptName.isEmpty());
+	CHECK_FALSE(face.localizedNames.isEmpty());
+	CHECK(face.xHeight > 0.0f);
+	CHECK(face.capHeight > 0.0f);
+	REQUIRE(face.codePointToGlyphIndex.contains(0x41));
+	const uint32_t glyphA = face.codePointToGlyphIndex.value(0x41);
+	CHECK(face.glyphToCodePoints.value(glyphA).contains(0x41));
+	const StoredCharacter& charA = face.storedCharacters.value(0x41);
+	CHECK(charA.glyphIndex == glyphA);
+	CHECK(charA.inkMaxX > charA.inkMinX);
+	CHECK(charA.inkMaxY > charA.inkMinY);
+	CHECK(charA.linearHoriAdvance > 0.0f);
+	if(face.faceFlags & FT_FACE_FLAG_GLYPH_NAMES) {
+		CHECK_FALSE(charA.glyphName.isEmpty());
+	}
+	const StoredCharacter* resolvedA = face.findGlyph(glyphA);
+	REQUIRE(resolvedA != nullptr);
+	CHECK(resolvedA->glyphIndex == glyphA);
 
 	if(path.contains(QStringLiteral("DroidSans.ttf"))
 	   || path.contains(QStringLiteral("DejaVuSans.ttf"))
@@ -325,9 +350,20 @@ TEST_CASE("processFont stores HarfBuzz tables and extracts OpenType kerning", "[
 	// The generated container must survive serialization/reload and still feed
 	// HarfBuzz identically to the original font.
 	const PreprocessedFontFace reloaded = test::fontFromBinary(test::fontToBinary(face));
-	CHECK(reloaded.version == 4u);
+	CHECK(reloaded.version == 5u);
 	const bool tablesReloaded = (reloaded.openTypeTables == face.openTypeTables);
 	CHECK(tablesReloaded);
+	const bool mappingsReloaded = (reloaded.codePointToGlyphIndex == face.codePointToGlyphIndex)
+		&& (reloaded.glyphToCodePoints == face.glyphToCodePoints);
+	CHECK(mappingsReloaded);
+	CHECK(reloaded.weightClass == face.weightClass);
+	CHECK(reloaded.styleName == face.styleName);
+	CHECK(reloaded.underlinePosition == face.underlinePosition);
+	CHECK(reloaded.xHeight == face.xHeight);
+	CHECK(reloaded.localizedNames == face.localizedNames);
+	CHECK(reloaded.storedCharacters.value(0x41).glyphIndex == glyphA);
+	CHECK(reloaded.storedCharacters.value(0x41).inkMaxX == charA.inkMaxX);
+	CHECK(reloaded.storedCharacters.value(0x41).glyphName == charA.glyphName);
 
 	hb_face_t* rebuilt = reloaded.createHarfBuzzFace();
 	REQUIRE(rebuilt != nullptr);
@@ -341,4 +377,131 @@ TEST_CASE("processFont stores HarfBuzz tables and extracts OpenType kerning", "[
 	CHECK(sameShaping);
 	hb_face_destroy(reference);
 	hb_face_destroy(rebuilt);
+}
+
+TEST_CASE("processFont packs explicit glyph ranges into glyphCharacters", "[harfbuzz][v5][font]")
+{
+	const QString path = testFontPath();
+	if(path.isEmpty()) SKIP("No system test font available.");
+
+	SDFGenerationArguments args;
+	args.mode = SOFTWARE;
+	args.type = SDF;
+	args.distType = Manhattan;
+	args.internalProcessSize = 32;
+	args.intendedSize = 0;
+	args.padding = 4;
+	args.samples_to_check_x = 0;
+	args.samples_to_check_y = 0;
+	args.font_path = path;
+	args.char_min = 0;
+	args.char_max = 0;
+	args.glyph_min = 1;
+	args.glyph_max = 4;
+	args.allGlyphs = false;
+	args.msdfgenColouring = false;
+	args.invert = false;
+	args.imageFormat = QByteArrayLiteral("PNG");
+	args.forceRaster = false;
+	args.gammaCorrect = false;
+	args.maximizeInsteadOfAverage = false;
+	args.midpointAdjustment = std::nullopt;
+	args.createMipmaps = false;
+
+	SdfGenerationContextSoft context;
+	PreprocessedFontFace face;
+	context.processFont(face, args);
+
+	CHECK(face.storedCharacters.isEmpty());
+	CHECK(face.codePointToGlyphIndex.isEmpty());
+	CHECK(face.glyphToCodePoints.isEmpty());
+	REQUIRE_FALSE(face.glyphCharacters.isEmpty());
+	for(auto it = std::begin(face.glyphCharacters); it != std::end(face.glyphCharacters); ++it) {
+		CHECK(it.key() >= 1u);
+		CHECK(it.key() < 4u);
+		CHECK(it.value().glyphIndex == it.key());
+		const StoredCharacter* found = face.findGlyph(it.key());
+		REQUIRE(found != nullptr);
+		CHECK(found->glyphIndex == it.key());
+	}
+
+	const PreprocessedFontFace binaryOut = test::fontFromBinary(test::fontToBinary(face));
+	CHECK(binaryOut.glyphCharacters.size() == face.glyphCharacters.size());
+	for(auto it = std::begin(face.glyphCharacters); it != std::end(face.glyphCharacters); ++it) {
+		REQUIRE(binaryOut.glyphCharacters.contains(it.key()));
+		CHECK(binaryOut.glyphCharacters.value(it.key()).glyphIndex == it.key());
+		CHECK(binaryOut.glyphCharacters.value(it.key()).sdf == it.value().sdf);
+	}
+
+	PreprocessedFontFace cborOut;
+	cborOut.fromCbor(face.toCbor());
+	CHECK(cborOut.glyphCharacters.size() == face.glyphCharacters.size());
+	for(auto it = std::begin(face.glyphCharacters); it != std::end(face.glyphCharacters); ++it) {
+		REQUIRE(cborOut.glyphCharacters.contains(it.key()));
+		CHECK(cborOut.glyphCharacters.value(it.key()).glyphIndex == it.key());
+		CHECK(cborOut.glyphCharacters.value(it.key()).glyphName == it.value().glyphName);
+	}
+}
+
+TEST_CASE("HarfBuzz variation axes and named instances are extracted", "[harfbuzz][v5]")
+{
+	const QStringList candidates = {
+		QStringLiteral("/usr/share/fonts/cascadia-code/CascadiaCode.ttf"),
+		QStringLiteral("/usr/share/fonts/dejavu/DejaVuSans.ttf")
+	};
+	QString path;
+	for(const QString& candidate : candidates) {
+		if(QFile::exists(candidate)) { path = candidate; break; }
+	}
+	if(path.isEmpty()) SKIP("No test font available.");
+
+	hb_face_t* face = HarfBuzzSupport::openFaceFromFile(path);
+	REQUIRE(face != nullptr);
+	if(hb_ot_var_get_axis_count(face) == 0) {
+		hb_face_destroy(face);
+		SKIP("Test font is not a variable font.");
+	}
+	QList<VariationAxis> axes;
+	QList<NamedInstance> instances;
+	HarfBuzzSupport::extractVariationData(face, axes, instances);
+	hb_face_destroy(face);
+
+	REQUIRE_FALSE(axes.isEmpty());
+	for(const VariationAxis& axis : axes) {
+		CHECK(axis.tag.size() == 4);
+		CHECK(axis.minValue < axis.maxValue);
+	}
+	REQUIRE_FALSE(instances.isEmpty());
+	for(const NamedInstance& instance : instances) {
+		CHECK(instance.coordinates.size() == axes.size());
+	}
+}
+
+TEST_CASE("HarfBuzz variation-selector mappings are extracted", "[harfbuzz][v5]")
+{
+	const QStringList candidates = {
+		QStringLiteral("/usr/share/fonts/noto/NotoSansMath-Regular.ttf"),
+		QStringLiteral("/usr/share/fonts/sil-padauk/Padauk-Regular.ttf"),
+		QStringLiteral("/usr/share/fonts/sil-padauk/PadaukBook-Regular.ttf")
+	};
+	QString path;
+	for(const QString& candidate : candidates) {
+		if(QFile::exists(candidate)) { path = candidate; break; }
+	}
+	if(path.isEmpty()) SKIP("No variation-selector test font available.");
+
+	hb_face_t* face = HarfBuzzSupport::openFaceFromFile(path);
+	REQUIRE(face != nullptr);
+	const QMap<uint32_t, QMap<uint32_t, uint32_t>> mappings =
+		HarfBuzzSupport::extractVariationSelectorGlyphs(face);
+	hb_face_destroy(face);
+
+	REQUIRE_FALSE(mappings.isEmpty());
+	for(auto selector = std::begin(mappings); selector != std::end(mappings); ++selector) {
+		CHECK(selector.key() >= 0xFE00u);
+		CHECK_FALSE(selector.value().isEmpty());
+		for(auto mapping = std::begin(selector.value()); mapping != std::end(selector.value()); ++mapping) {
+			CHECK(mapping.value() != 0u);
+		}
+	}
 }

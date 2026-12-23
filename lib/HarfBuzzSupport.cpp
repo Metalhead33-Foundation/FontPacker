@@ -26,6 +26,29 @@ hb_tag_t bytesToTag(const QByteArray& tag)
 				  static_cast<unsigned char>(tag[3]));
 }
 
+QByteArray tagToBytes(hb_tag_t tag)
+{
+	QByteArray bytes(4, Qt::Uninitialized);
+	bytes[0] = static_cast<char>((tag >> 24) & 0xFF);
+	bytes[1] = static_cast<char>((tag >> 16) & 0xFF);
+	bytes[2] = static_cast<char>((tag >> 8) & 0xFF);
+	bytes[3] = static_cast<char>(tag & 0xFF);
+	return bytes;
+}
+
+QString readName(hb_face_t* face, hb_ot_name_id_t nameId, hb_language_t language = HB_LANGUAGE_INVALID)
+{
+	if(!face || nameId == HB_OT_NAME_ID_INVALID) return {};
+	unsigned int capacity = 0;
+	const unsigned int required = hb_ot_name_get_utf8(face, nameId, language, &capacity, nullptr);
+	if(required == 0) return {};
+	QByteArray buffer(static_cast<int>(required) + 1, '\0');
+	capacity = required + 1;
+	const unsigned int written = hb_ot_name_get_utf8(face, nameId, language, &capacity, buffer.data());
+	if(written == 0) return {};
+	return QString::fromUtf8(buffer.constData(), static_cast<qsizetype>(written));
+}
+
 bool faceHasTable(hb_face_t* face, hb_tag_t tag)
 {
 	if(!face) return false;
@@ -217,6 +240,152 @@ KerningMap computeKerning(hb_face_t* face,
 	}
 
 	hb_buffer_destroy(buffer);
+	hb_font_destroy(font);
+	return result;
+}
+
+QMap<QByteArray, float> extractTypographicMetrics(hb_face_t* face, uint32_t emPixels)
+{
+	QMap<QByteArray, float> result;
+	if(!face || emPixels == 0) return result;
+	hb_font_t* font = hb_font_create(face);
+	if(!font) return result;
+	hb_ot_font_set_funcs(font);
+	const int scale = static_cast<int>(emPixels) * 64;
+	hb_font_set_scale(font, scale, scale);
+
+	const auto add = [&result, font](hb_ot_metrics_tag_t tag, const char* key) {
+		hb_position_t position = 0;
+		if(hb_ot_metrics_get_position(font, tag, &position)) {
+			result.insert(QByteArray(key, 4), static_cast<float>(position) / 64.0f);
+		}
+	};
+	const auto addWithFallback = [&result, font](hb_ot_metrics_tag_t tag, const char* key) {
+		hb_position_t position = 0;
+		hb_ot_metrics_get_position_with_fallback(font, tag, &position);
+		result.insert(QByteArray(key, 4), static_cast<float>(position) / 64.0f);
+	};
+	// OS/2 version 1 fonts (e.g. DejaVu, Arial) omit sxHeight/sCapHeight;
+	// HarfBuzz can synthesize them from the 'x' and 'H' glyph extents.
+	addWithFallback(HB_OT_METRICS_TAG_X_HEIGHT, "xhgt");
+	addWithFallback(HB_OT_METRICS_TAG_CAP_HEIGHT, "cpht");
+	add(HB_OT_METRICS_TAG_STRIKEOUT_OFFSET, "stro");
+	add(HB_OT_METRICS_TAG_STRIKEOUT_SIZE, "strs");
+	add(HB_OT_METRICS_TAG_UNDERLINE_OFFSET, "undo");
+	add(HB_OT_METRICS_TAG_UNDERLINE_SIZE, "unds");
+	add(HB_OT_METRICS_TAG_SUBSCRIPT_EM_X_SIZE, "sbxs");
+	add(HB_OT_METRICS_TAG_SUBSCRIPT_EM_Y_SIZE, "sbys");
+	add(HB_OT_METRICS_TAG_SUBSCRIPT_EM_X_OFFSET, "sbxo");
+	add(HB_OT_METRICS_TAG_SUBSCRIPT_EM_Y_OFFSET, "sbyo");
+	add(HB_OT_METRICS_TAG_SUPERSCRIPT_EM_X_SIZE, "spxs");
+	add(HB_OT_METRICS_TAG_SUPERSCRIPT_EM_Y_SIZE, "spys");
+	add(HB_OT_METRICS_TAG_SUPERSCRIPT_EM_X_OFFSET, "spxo");
+	add(HB_OT_METRICS_TAG_SUPERSCRIPT_EM_Y_OFFSET, "spyo");
+	add(HB_OT_METRICS_TAG_HORIZONTAL_CARET_RISE, "hcrs");
+	add(HB_OT_METRICS_TAG_HORIZONTAL_CARET_RUN, "hcrn");
+	add(HB_OT_METRICS_TAG_HORIZONTAL_CARET_OFFSET, "hcof");
+	add(HB_OT_METRICS_TAG_HORIZONTAL_LINE_GAP, "hlgp");
+	add(HB_OT_METRICS_TAG_VERTICAL_LINE_GAP, "vlgp");
+	add(HB_OT_METRICS_TAG_HORIZONTAL_CLIPPING_ASCENT, "hcla");
+	add(HB_OT_METRICS_TAG_HORIZONTAL_CLIPPING_DESCENT, "hcld");
+	add(HB_OT_METRICS_TAG_VERTICAL_ASCENDER, "vasc");
+	add(HB_OT_METRICS_TAG_VERTICAL_DESCENDER, "vdsc");
+
+	hb_font_destroy(font);
+	return result;
+}
+
+void extractVariationData(hb_face_t* face,
+                          QList<VariationAxis>& axes,
+                          QList<NamedInstance>& instances)
+{
+	if(!face) return;
+	const unsigned int axisCount = hb_ot_var_get_axis_count(face);
+	for(unsigned int i = 0; i < axisCount; ++i) {
+		hb_ot_var_axis_info_t info{};
+		unsigned int count = 1;
+		hb_ot_var_get_axis_infos(face, i, &count, &info);
+		if(count == 0) continue;
+		VariationAxis axis;
+		axis.tag = tagToBytes(info.tag);
+		axis.name = readName(face, info.name_id);
+		axis.minValue = info.min_value;
+		axis.defaultValue = info.default_value;
+		axis.maxValue = info.max_value;
+		axis.flags = static_cast<uint32_t>(info.flags);
+		axes.append(axis);
+	}
+
+	const unsigned int instanceCount = hb_ot_var_get_named_instance_count(face);
+	for(unsigned int i = 0; i < instanceCount; ++i) {
+		NamedInstance instance;
+		instance.subfamilyName = readName(face, hb_ot_var_named_instance_get_subfamily_name_id(face, i));
+		instance.postScriptName = readName(face, hb_ot_var_named_instance_get_postscript_name_id(face, i));
+		if(axisCount > 0) {
+			instance.coordinates.resize(static_cast<qsizetype>(axisCount));
+			unsigned int got = axisCount;
+			hb_ot_var_named_instance_get_design_coords(face, i, &got, instance.coordinates.data());
+			instance.coordinates.resize(static_cast<qsizetype>(got));
+		}
+		instances.append(instance);
+	}
+}
+
+QList<LocalizedName> extractLocalizedNames(hb_face_t* face)
+{
+	QList<LocalizedName> result;
+	if(!face) return result;
+	unsigned int count = 0;
+	const hb_ot_name_entry_t* entries = hb_ot_name_list_names(face, &count);
+	if(!entries) return result;
+	for(unsigned int i = 0; i < count; ++i) {
+		const hb_ot_name_entry_t& entry = entries[i];
+		const QString text = readName(face, entry.name_id, entry.language);
+		if(text.isEmpty()) continue;
+		LocalizedName name;
+		name.nameId = entry.name_id;
+		const char* language = hb_language_to_string(entry.language);
+		name.language = language ? QString::fromLatin1(language) : QString();
+		name.text = text;
+		result.append(name);
+	}
+	std::sort(std::begin(result), std::end(result), [](const LocalizedName& a, const LocalizedName& b) {
+		if(a.nameId != b.nameId) return a.nameId < b.nameId;
+		if(a.language != b.language) return a.language < b.language;
+		return a.text < b.text;
+	});
+	result.erase(std::unique(std::begin(result), std::end(result)), std::end(result));
+	return result;
+}
+
+QMap<uint32_t, QMap<uint32_t, uint32_t>> extractVariationSelectorGlyphs(hb_face_t* face)
+{
+	QMap<uint32_t, QMap<uint32_t, uint32_t>> result;
+	if(!face) return result;
+	hb_font_t* font = hb_font_create(face);
+	if(!font) return result;
+	hb_ot_font_set_funcs(font);
+
+	hb_set_t* selectors = hb_set_create();
+	hb_face_collect_variation_selectors(face, selectors);
+	hb_codepoint_t selector = HB_SET_VALUE_INVALID;
+	while(hb_set_next(selectors, &selector)) {
+		hb_set_t* bases = hb_set_create();
+		hb_face_collect_variation_unicodes(face, selector, bases);
+		QMap<uint32_t, uint32_t> mappings;
+		hb_codepoint_t base = HB_SET_VALUE_INVALID;
+		while(hb_set_next(bases, &base)) {
+			hb_codepoint_t glyph = 0;
+			if(hb_font_get_variation_glyph(font, base, selector, &glyph) && glyph != 0) {
+				mappings.insert(static_cast<uint32_t>(base), static_cast<uint32_t>(glyph));
+			}
+		}
+		if(!mappings.isEmpty()) {
+			result.insert(static_cast<uint32_t>(selector), mappings);
+		}
+		hb_set_destroy(bases);
+	}
+	hb_set_destroy(selectors);
 	hb_font_destroy(font);
 	return result;
 }

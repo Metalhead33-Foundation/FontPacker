@@ -14,6 +14,7 @@ DEFINES += QT_DISABLE_DEPRECATED_BEFORE=0x060000
 # both shadow and in-source builds.
 LIBS += -L$$OUT_PWD/../lib -L$$OUT_PWD -L$$PWD/.. -lFontPackerCore
 LIBS += -L/usr/local/lib64 -lspirv-cross-glsl -lspirv-cross-core -lglslang -lSPIRV -lglslang-default-resource-limits $$system(pkg-config --libs OpenCL) -lfreetype -lharfbuzz -lsvgtiny -fopenmp
+PRE_TARGETDEPS += $$OUT_PWD/../lib/libFontPackerCore.a
 
 SOURCES += \
     CQTOpenGLShaderSyntaxHighlighter.cpp \

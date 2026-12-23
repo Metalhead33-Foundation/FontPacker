@@ -85,6 +85,9 @@ struct SDFGenerationArguments {
 	QString font_path;                            ///< Input font path (used by `processFont`).
 	uint32_t char_min;                            ///< First Unicode code point of the processed range (inclusive).
 	uint32_t char_max;                            ///< One past the last processed code point (the loop is `c < char_max`).
+	uint32_t glyph_min = 0;                       ///< First glyph index of the extra processed glyph range (inclusive); version 5.
+	uint32_t glyph_max = 0;                       ///< One past the last extra glyph index (exclusive); version 5.
+	bool allGlyphs = false;                       ///< Process every glyph in the face (version 5).
 	bool msdfgenColouring;                        ///< Use the msdfgen-style edge colour assignment for MSDF.
 	bool invert;                                  ///< Invert the final distance values (`1 - x`).
 	QByteArray imageFormat;                       ///< Encoded image codec passed to QImage::save (upper-cased); stored in the container's 8-byte field.
