@@ -12,13 +12,18 @@
 
 #include "RGBA8888.hpp"
 #include "SdfGenerationContext.hpp"
+#include "HarfBuzzSupport.hpp"
+#include <memory>
 #include <stdexcept>
 #include <QTextStream>
 #include <cstdint>
 #include <QBuffer>
 #include <QBitArray>
+#include <QSet>
 #include <cctype>
 #include <algorithm>
+#include <freetype/ftbbox.h>
+#include <freetype/tttables.h>
 extern "C" {
 #include <svgtiny.h>
 }
@@ -297,6 +302,16 @@ void SdfGenerationContext::processOutlineGlyph(StoredCharacter& output, FT_Glyph
 	output.vertBearingX = convert26_6ToDouble(glyphSlot->metrics.vertBearingX);
 	output.vertBearingY = convert26_6ToDouble(glyphSlot->metrics.vertBearingY);
 	output.vertAdvance = convert26_6ToDouble(glyphSlot->metrics.vertAdvance);
+	output.inkMinX = output.inkMinY = output.inkMaxX = output.inkMaxY = 0.0f;
+	if(glyphSlot->outline.n_points) {
+		FT_BBox bbox{};
+		if(FT_Outline_Get_BBox(&glyphSlot->outline, &bbox) == 0) {
+			output.inkMinX = static_cast<float>(bbox.xMin) / 64.0f;
+			output.inkMinY = static_cast<float>(bbox.yMin) / 64.0f;
+			output.inkMaxX = static_cast<float>(bbox.xMax) / 64.0f;
+			output.inkMaxY = static_cast<float>(bbox.yMax) / 64.0f;
+		}
+	}
 	auto orientation = FT_Outline_Get_Orientation(&glyphSlot->outline);
 	FT_Outline_Decompose(&glyphSlot->outline,&outlineFuncs,this);
 	decompositionContext.closeShape();
@@ -424,6 +439,10 @@ void SdfGenerationContext::processBitmapGlyph(StoredCharacter& output, FT_GlyphS
 	output.vertBearingX = convert26_6ToDouble(glyphSlot->metrics.vertBearingX);
 	output.vertBearingY = convert26_6ToDouble(glyphSlot->metrics.vertBearingY);
 	output.vertAdvance = convert26_6ToDouble(glyphSlot->metrics.vertAdvance);
+	output.inkMinX = static_cast<float>(glyphSlot->bitmap_left);
+	output.inkMaxX = output.inkMinX + static_cast<float>(glyphSlot->bitmap.width);
+	output.inkMaxY = static_cast<float>(glyphSlot->bitmap_top);
+	output.inkMinY = output.inkMaxY - static_cast<float>(glyphSlot->bitmap.rows);
 
 	if( glyphSlot->bitmap.rows <= 1 || glyphSlot->bitmap.width <= 1 ) {
 		output.valid = true; // Technically valid, but will be empty.
@@ -466,6 +485,14 @@ void SdfGenerationContext::processFont(PreprocessedFontFace& output, const SDFGe
 	}
 	output.hasVert = FT_HAS_VERTICAL(face);
 	output.fontFamilyName = QString::fromUtf8(face->family_name);
+	// HarfBuzz reads the same font file so the container can carry the
+	// OpenType tables needed for shaping, and so kerning can be produced from
+	// the OpenType layout tables instead of only the legacy `kern` table.
+	std::unique_ptr<hb_face_t, decltype(&hb_face_destroy)> hbFace(
+		HarfBuzzSupport::openFaceFromFile(args.font_path), hb_face_destroy);
+	if(hbFace) {
+		output.openTypeTables = HarfBuzzSupport::extractTablesFromFace(hbFace.get());
+	}
 	error = FT_Set_Pixel_Sizes(face,to_scale,to_scale);
 	if ( error ) {
 		throw std::runtime_error("Failed to set character sizes.");
@@ -475,14 +502,115 @@ void SdfGenerationContext::processFont(PreprocessedFontFace& output, const SDFGe
 	output.faceHeight = convert26_6ToDouble(face->size->metrics.height);
 	output.maxAdvance = convert26_6ToDouble(face->size->metrics.max_advance);
 	output.unitsPerEm = face->units_per_EM;
+
+	const float pxPerUnit = face->units_per_EM > 0
+		? static_cast<float>(to_scale) / static_cast<float>(face->units_per_EM)
+		: 0.0f;
+	const auto fontUnitsToPixels = [pxPerUnit](double fontUnits) -> float {
+		return static_cast<float>(fontUnits * pxPerUnit);
+	};
+	output.styleName = face->style_name ? QString::fromUtf8(face->style_name) : QString();
+	const char* postScriptName = FT_Get_Postscript_Name(face);
+	output.postScriptName = postScriptName ? QString::fromUtf8(postScriptName) : QString();
+	output.styleFlags = static_cast<uint32_t>(face->style_flags);
+	output.numGlyphs = face->num_glyphs > 0 ? static_cast<uint32_t>(face->num_glyphs) : 0;
+	output.faceFlags = static_cast<uint32_t>(face->face_flags);
+	output.bboxMinX = fontUnitsToPixels(face->bbox.xMin);
+	output.bboxMinY = fontUnitsToPixels(face->bbox.yMin);
+	output.bboxMaxX = fontUnitsToPixels(face->bbox.xMax);
+	output.bboxMaxY = fontUnitsToPixels(face->bbox.yMax);
+	output.underlinePosition = fontUnitsToPixels(face->underline_position);
+	output.underlineThickness = fontUnitsToPixels(face->underline_thickness);
+	output.maxAdvanceWidth = fontUnitsToPixels(face->max_advance_width);
+	output.maxAdvanceHeight = fontUnitsToPixels(face->max_advance_height);
+	if(face->charmap) {
+		output.charmapPlatformId = face->charmap->platform_id;
+		output.charmapEncodingId = face->charmap->encoding_id;
+		output.charmapEncoding = static_cast<uint32_t>(face->charmap->encoding);
+	}
+	if(const TT_OS2* os2 = static_cast<const TT_OS2*>(FT_Get_Sfnt_Table(face, ft_sfnt_os2))) {
+		output.weightClass = os2->usWeightClass;
+		output.widthClass = os2->usWidthClass;
+	}
+	for(int i = 0; i < face->num_fixed_sizes && face->available_sizes; ++i) {
+		const FT_Bitmap_Size& size = face->available_sizes[i];
+		BitmapStrike strike;
+		strike.xPpem = static_cast<float>(size.x_ppem) / 64.0f;
+		strike.yPpem = static_cast<float>(size.y_ppem) / 64.0f;
+		strike.width = static_cast<float>(size.width);
+		strike.height = static_cast<float>(size.height);
+		strike.size = static_cast<float>(size.size) / 64.0f;
+		output.bitmapStrikes.append(strike);
+	}
+	{
+		const FT_Fixed pointSize = static_cast<FT_Fixed>(to_scale) << 16;
+		bool anyTrack = false;
+		for(int degree = -3; degree <= 3; ++degree) {
+			FT_Fixed track = 0;
+			if(FT_Get_Track_Kerning(face, pointSize, degree, &track) == 0) {
+				TrackKerningSample sample;
+				sample.degree = static_cast<float>(degree);
+				sample.kerning = static_cast<float>(static_cast<double>(track) / 65536.0);
+				output.trackKerning.append(sample);
+				if(track != 0) anyTrack = true;
+			}
+		}
+		if(!anyTrack) output.trackKerning.clear();
+	}
 	FT_Set_Transform(face,nullptr,nullptr);
 	if ( error ) {
 		throw std::runtime_error("Failed to set transform.");
 	}
+	if(hbFace) {
+		const QMap<QByteArray, float> metrics = HarfBuzzSupport::extractTypographicMetrics(hbFace.get(), to_scale);
+		const auto getMetric = [&metrics](const char* key, float fallback) -> float {
+			const auto it = metrics.constFind(QByteArray(key, 4));
+			return it != metrics.constEnd() ? it.value() : fallback;
+		};
+		output.xHeight = getMetric("xhgt", 0.0f);
+		output.capHeight = getMetric("cpht", 0.0f);
+		output.strikeoutPosition = getMetric("stro", 0.0f);
+		output.strikeoutSize = getMetric("strs", 0.0f);
+		output.underlinePosition = getMetric("undo", output.underlinePosition);
+		output.underlineThickness = getMetric("unds", output.underlineThickness);
+		output.subscriptXSize = getMetric("sbxs", 0.0f);
+		output.subscriptYSize = getMetric("sbys", 0.0f);
+		output.subscriptXOffset = getMetric("sbxo", 0.0f);
+		output.subscriptYOffset = getMetric("sbyo", 0.0f);
+		output.superscriptXSize = getMetric("spxs", 0.0f);
+		output.superscriptYSize = getMetric("spys", 0.0f);
+		output.superscriptXOffset = getMetric("spxo", 0.0f);
+		output.superscriptYOffset = getMetric("spyo", 0.0f);
+		output.caretRise = getMetric("hcrs", 0.0f);
+		output.caretRun = getMetric("hcrn", 0.0f);
+		output.caretOffset = getMetric("hcof", 0.0f);
+		output.horizontalLineGap = getMetric("hlgp", 0.0f);
+		output.verticalLineGap = getMetric("vlgp", 0.0f);
+		output.horizontalClippingAscent = getMetric("hcla", 0.0f);
+		output.horizontalClippingDescent = getMetric("hcld", 0.0f);
+		output.verticalAscender = getMetric("vasc", 0.0f);
+		output.verticalDescender = getMetric("vdsc", 0.0f);
+		HarfBuzzSupport::extractVariationData(hbFace.get(), output.variationAxes, output.namedInstances);
+		output.localizedNames = HarfBuzzSupport::extractLocalizedNames(hbFace.get());
+		output.variationSelectorGlyphs = HarfBuzzSupport::extractVariationSelectorGlyphs(hbFace.get());
+	}
 	auto minChar = args.char_min;
 	auto maxChar = args.char_max;
 
+	const auto fillGlyphMetadata = [&face](StoredCharacter& glyph, uint32_t glyphIndex) {
+		glyph.glyphIndex = glyphIndex;
+		glyph.linearHoriAdvance = static_cast<float>(static_cast<double>(face->glyph->linearHoriAdvance) / 65536.0);
+		glyph.linearVertAdvance = static_cast<float>(static_cast<double>(face->glyph->linearVertAdvance) / 65536.0);
+		if(FT_HAS_GLYPH_NAMES(face)) {
+			char nameBuffer[256] = {};
+			if(FT_Get_Glyph_Name(face, glyphIndex, nameBuffer, sizeof(nameBuffer)) == 0 && nameBuffer[0]) {
+				glyph.glyphName = QString::fromLatin1(nameBuffer);
+			}
+		}
+	};
+
 	QMap<uint32_t,uint32_t> charcodeToGlyphIndex;
+	QSet<uint32_t> coveredGlyphs;
 	for(uint32_t charcode = minChar; charcode < maxChar; ++charcode) {
 		auto glyph_index = FT_Get_Char_Index( face, charcode );
 		if(glyph_index) {
@@ -495,14 +623,52 @@ void SdfGenerationContext::processFont(PreprocessedFontFace& output, const SDFGe
 				processBitmapGlyph(strdChr,face->glyph, args);
 			}
 			if(strdChr.valid) {
+				fillGlyphMetadata(strdChr, static_cast<uint32_t>(glyph_index));
 				output.storedCharacters.insert(charcode, strdChr);
 				charcodeToGlyphIndex.insert(charcode,glyph_index);
+				output.codePointToGlyphIndex.insert(charcode, static_cast<uint32_t>(glyph_index));
+				output.glyphToCodePoints[static_cast<uint32_t>(glyph_index)].append(charcode);
+				coveredGlyphs.insert(static_cast<uint32_t>(glyph_index));
 			}
 		}
 	}
 
+	{
+		uint32_t glyphStart = 0;
+		uint32_t glyphEnd = 0;
+		const uint32_t numGlyphs = face->num_glyphs > 0 ? static_cast<uint32_t>(face->num_glyphs) : 0;
+		if(args.allGlyphs) {
+			glyphStart = 0;
+			glyphEnd = numGlyphs;
+		} else if(args.glyph_max > args.glyph_min) {
+			glyphStart = args.glyph_min;
+			glyphEnd = std::min(args.glyph_max, numGlyphs);
+		}
+		for(uint32_t glyphIndex = glyphStart; glyphIndex < glyphEnd; ++glyphIndex) {
+			if(coveredGlyphs.contains(glyphIndex)) continue;
+			error = FT_Load_Glyph(face, glyphIndex, FT_LOAD_NO_BITMAP);
+			if(error) continue;
+			StoredCharacter strdChr{};
+			if( (face->glyph->outline.n_contours && face->glyph->outline.n_points) && !args.forceRaster ) {
+				processOutlineGlyph(strdChr, face->glyph, args);
+			} else {
+				processBitmapGlyph(strdChr, face->glyph, args);
+			}
+			if(!strdChr.valid) continue;
+			fillGlyphMetadata(strdChr, glyphIndex);
+			output.glyphCharacters.insert(glyphIndex, strdChr);
+			coveredGlyphs.insert(glyphIndex);
+		}
+	}
 
-	if( FT_HAS_KERNING(face) )
+
+	if( hbFace && HarfBuzzSupport::hasKerningInfo(hbFace.get()) )
+	{
+		// HarfBuzz applies the full OpenType positioning model (GPOS, legacy
+		// kern and AAT), so fonts that only carry GPOS kerning are covered too.
+		output.kerning = HarfBuzzSupport::computeKerning(hbFace.get(), charcodeToGlyphIndex, to_scale);
+	}
+	else if( FT_HAS_KERNING(face) )
 	{
 		FT_Vector kernVector;
 		for( auto it = std::begin(charcodeToGlyphIndex); it != std::end(charcodeToGlyphIndex); ++it) {
@@ -565,6 +731,10 @@ void SdfGenerationContext::processSvg(PreprocessedFontFace& output, const QByteA
 				storedChar.vertBearingX = diagram->width;
 				storedChar.vertBearingY = 0;
 				storedChar.vertAdvance = diagram->height;
+				storedChar.inkMinX = 0.0f;
+				storedChar.inkMinY = 0.0f;
+				storedChar.inkMaxX = static_cast<float>(diagram->width);
+				storedChar.inkMaxY = static_cast<float>(diagram->height);
 				processSvgShape(storedChar, diagram->shape[i], args, isFirstShape);
 				output.storedCharacters.insert(i, storedChar);
 			}
@@ -586,6 +756,10 @@ void SdfGenerationContext::processSvg(PreprocessedFontFace& output, const QByteA
 			storedChar.vertBearingX = diagram->width;
 			storedChar.vertBearingY = 0;
 			storedChar.vertAdvance = diagram->height;
+			storedChar.inkMinX = 0.0f;
+			storedChar.inkMinY = 0.0f;
+			storedChar.inkMaxX = static_cast<float>(diagram->width);
+			storedChar.inkMaxY = static_cast<float>(diagram->height);
 			processSvgShapes(storedChar, std::span<const svgtiny_shape>(diagram->shape, diagram->shape_count), args);
 			output.storedCharacters.insert(0, storedChar);
 			break;

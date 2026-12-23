@@ -78,8 +78,8 @@ extern const QString VERTBEARINGX_KEY;               ///< `"vertBearingX"` - flo
 extern const QString VERTBEARINGY_KEY;               ///< `"vertBearingY"` - float vertical-layout bearing Y.
 extern const QString VERTADVANCE_KEY;                ///< `"vertAdvance"` - float vertical advance.
 extern const QString HASVERTICAL_KEY;                ///< `"hasVertical"` - legacy key, not written by the current serializer.
-extern const QString LINEARHORIADVANCE_KEY;          ///< `"linearHoriAdvance"` - reserved legacy key.
-extern const QString LINEARVERTADVANCE_KEY;          ///< `"linearVertAdvance"` - reserved legacy key.
+extern const QString LINEARHORIADVANCE_KEY;          ///< `"linearHoriAdvance"` - unhinted linear horizontal advance (version 5+).
+extern const QString LINEARVERTADVANCE_KEY;          ///< `"linearVertAdvance"` - unhinted linear vertical advance (version 5+).
 extern const QString METRICSWIDTH_KEY;               ///< `"metricsWidth"` - float metric-box width.
 extern const QString METRICSHEIGHT_KEY;              ///< `"metricsHeight"` - float metric-box height.
 extern const QString HAS_VERT_KEY;                   ///< `"hasVert"` - whether vertical metrics are valid.
@@ -93,6 +93,7 @@ extern const QString DISTANCE_RANGE_Y_KEY;           ///< `"distanceRangeY"` - n
 extern const QString ENCODING_FLAGS_KEY;             ///< `"encodingFlags"` - bitmask of `StoredVectorImage::EncodingFlag` values baked into the pixels.
 extern const QString CBOR_MIDPOINT_ADJUSTMENT_KEY;   ///< `"midpointAdjustment"` - baked midpoint divisor (CBOR spelling; the CLI spelling is lower-case).
 extern const QString KERNING_KEY;                    ///< `"kerning"` - nested kerning map.
+extern const QString OPENTYPE_TABLES_KEY;            ///< `"openTypeTables"` - **version 4+:** map of 4-byte OpenType table tag to raw table bytes (HarfBuzz shaping data).
 extern const QString IMAGE_FORMAT_KEY;               ///< `"format"` - encoded image codec name.
 /** @} */
 
@@ -105,6 +106,87 @@ extern const QString MAXIMIZE_INSTEAD_OF_AVERAGE_KEY; ///< `"maximizeinsteadofav
 extern const QString INVERT_KEY;                     ///< `"invert"` - invert the distance values.
 extern const QString MSDFGEN_COLOURING;              ///< `"msdfgencoloring"` - msdfgen-style edge colouring.
 extern const QString CREATE_MIPMAPS_KEY;             ///< `"createmipmaps"` - store all mip levels in a `.wodi`.
+extern const QString GLYPH_MIN_KEY;                  ///< `"minglyphindex"` - first glyph index processed (inclusive).
+extern const QString GLYPH_MAX_KEY;                  ///< `"maxglyphindex"` - one past the last glyph index processed (exclusive).
+extern const QString ALL_GLYPHS_KEY;                 ///< `"allglyphs"` - process every glyph in the face.
+/** @} */
+
+/** @name Version 5 face metadata CBOR keys
+ *  @{ */
+extern const QString STYLE_NAME_KEY;                 ///< `"styleName"` - face style name.
+extern const QString POSTSCRIPT_NAME_KEY;            ///< `"postScriptName"` - PostScript name.
+extern const QString STYLE_FLAGS_KEY;                ///< `"styleFlags"` - FreeType style flag bits.
+extern const QString NUM_GLYPHS_KEY;                 ///< `"numGlyphs"` - glyph count.
+extern const QString FACE_FLAGS_KEY;                 ///< `"faceFlags"` - FreeType face flag bits.
+extern const QString WEIGHT_CLASS_KEY;               ///< `"weightClass"` - OS/2 `usWeightClass`.
+extern const QString WIDTH_CLASS_KEY;                ///< `"widthClass"` - OS/2 `usWidthClass`.
+extern const QString CHARMAP_PLATFORM_ID_KEY;        ///< `"charmapPlatformId"` - selected charmap platform ID.
+extern const QString CHARMAP_ENCODING_ID_KEY;        ///< `"charmapEncodingId"` - selected charmap encoding ID.
+extern const QString CHARMAP_ENCODING_KEY;           ///< `"charmapEncoding"` - selected FreeType encoding tag.
+extern const QString BBOX_MIN_X_KEY;                 ///< `"bboxMinX"` - font bounding box minimum X.
+extern const QString BBOX_MIN_Y_KEY;                 ///< `"bboxMinY"` - font bounding box minimum Y.
+extern const QString BBOX_MAX_X_KEY;                 ///< `"bboxMaxX"` - font bounding box maximum X.
+extern const QString BBOX_MAX_Y_KEY;                 ///< `"bboxMaxY"` - font bounding box maximum Y.
+extern const QString UNDERLINE_POSITION_KEY;         ///< `"underlinePosition"` - underline center line.
+extern const QString UNDERLINE_THICKNESS_KEY;        ///< `"underlineThickness"` - underline thickness.
+extern const QString MAX_ADVANCE_WIDTH_KEY;          ///< `"maxAdvanceWidth"` - face maximum horizontal advance.
+extern const QString MAX_ADVANCE_HEIGHT_KEY;         ///< `"maxAdvanceHeight"` - face maximum vertical advance.
+extern const QString X_HEIGHT_KEY;                   ///< `"xHeight"` - typographic x-height.
+extern const QString CAP_HEIGHT_KEY;                 ///< `"capHeight"` - typographic cap height.
+extern const QString STRIKEOUT_POSITION_KEY;         ///< `"strikeoutPosition"` - strikeout line offset.
+extern const QString STRIKEOUT_SIZE_KEY;             ///< `"strikeoutSize"` - strikeout line thickness.
+extern const QString SUBSCRIPT_X_SIZE_KEY;           ///< `"subscriptXSize"` - subscript em X size.
+extern const QString SUBSCRIPT_Y_SIZE_KEY;           ///< `"subscriptYSize"` - subscript em Y size.
+extern const QString SUBSCRIPT_X_OFFSET_KEY;         ///< `"subscriptXOffset"` - subscript X offset.
+extern const QString SUBSCRIPT_Y_OFFSET_KEY;         ///< `"subscriptYOffset"` - subscript Y offset.
+extern const QString SUPERSCRIPT_X_SIZE_KEY;         ///< `"superscriptXSize"` - superscript em X size.
+extern const QString SUPERSCRIPT_Y_SIZE_KEY;         ///< `"superscriptYSize"` - superscript em Y size.
+extern const QString SUPERSCRIPT_X_OFFSET_KEY;       ///< `"superscriptXOffset"` - superscript X offset.
+extern const QString SUPERSCRIPT_Y_OFFSET_KEY;       ///< `"superscriptYOffset"` - superscript Y offset.
+extern const QString CARET_RISE_KEY;                 ///< `"caretRise"` - caret rise (slope).
+extern const QString CARET_RUN_KEY;                  ///< `"caretRun"` - caret run.
+extern const QString CARET_OFFSET_KEY;               ///< `"caretOffset"` - caret offset.
+extern const QString HORIZONTAL_LINE_GAP_KEY;        ///< `"horizontalLineGap"` - horizontal line gap.
+extern const QString VERTICAL_LINE_GAP_KEY;          ///< `"verticalLineGap"` - vertical line gap.
+extern const QString HORIZONTAL_CLIPPING_ASCENT_KEY; ///< `"horizontalClippingAscent"` - clipping ascent.
+extern const QString HORIZONTAL_CLIPPING_DESCENT_KEY;///< `"horizontalClippingDescent"` - clipping descent.
+extern const QString VERTICAL_ASCENDER_KEY;          ///< `"verticalAscender"` - vertical ascender.
+extern const QString VERTICAL_DESCENDER_KEY;         ///< `"verticalDescender"` - vertical descender.
+extern const QString VARIATION_AXES_KEY;             ///< `"variationAxes"` - array of variation axis maps.
+extern const QString NAMED_INSTANCES_KEY;            ///< `"namedInstances"` - array of named-instance maps.
+extern const QString LOCALIZED_NAMES_KEY;            ///< `"localizedNames"` - array of localized name maps.
+extern const QString VARIATION_SELECTORS_KEY;        ///< `"variationSelectors"` - UVS selector -> base -> glyph map.
+extern const QString BITMAP_STRIKES_KEY;             ///< `"bitmapStrikes"` - array of bitmap strike maps.
+extern const QString TRACK_KERNING_KEY;              ///< `"trackKerning"` - array of track-kerning sample maps.
+extern const QString CODE_POINT_TO_GLYPH_INDEX_KEY;  ///< `"codePointToGlyphIndex"` - code point -> glyph index map.
+extern const QString GLYPH_TO_CODE_POINTS_KEY;       ///< `"glyphToCodePoints"` - glyph index -> array of code points.
+extern const QString GLYPH_CHARACTERS_KEY;           ///< `"glyphCharacters"` - glyph index -> glyph map for non-cmap glyphs.
+extern const QString AXIS_TAG_KEY;                   ///< `"tag"` - 4-byte OpenType axis tag.
+extern const QString AXIS_NAME_KEY;                  ///< `"name"` - axis display name.
+extern const QString AXIS_MIN_KEY;                   ///< `"min"` - axis minimum value.
+extern const QString AXIS_DEFAULT_KEY;               ///< `"default"` - axis default value.
+extern const QString AXIS_MAX_KEY;                   ///< `"max"` - axis maximum value.
+extern const QString AXIS_FLAGS_KEY;                 ///< `"flags"` - axis flag bits.
+extern const QString INSTANCE_SUBFAMILY_KEY;         ///< `"subfamilyName"` - named instance subfamily name.
+extern const QString INSTANCE_COORDINATES_KEY;       ///< `"coordinates"` - named instance design coordinates.
+extern const QString LOCALIZED_NAME_ID_KEY;          ///< `"nameId"` - OpenType name ID.
+extern const QString LOCALIZED_LANGUAGE_KEY;         ///< `"language"` - BCP 47 language tag.
+extern const QString LOCALIZED_TEXT_KEY;             ///< `"text"` - localized name text.
+extern const QString STRIKE_X_PPEM_KEY;              ///< `"xPpem"` - bitmap strike horizontal ppem.
+extern const QString STRIKE_Y_PPEM_KEY;              ///< `"yPpem"` - bitmap strike vertical ppem.
+extern const QString STRIKE_SIZE_KEY;                ///< `"size"` - bitmap strike nominal point size.
+extern const QString TRACK_DEGREE_KEY;               ///< `"degree"` - track-kerning degree.
+extern const QString TRACK_VALUE_KEY;                ///< `"value"` - track-kerning adjustment.
+extern const QString UVS_SELECTOR_KEY;               ///< `"selector"` - Unicode variation selector.
+extern const QString UVS_MAPPINGS_KEY;               ///< `"mappings"` - variation selector base -> glyph map.
+extern const QString UVS_BASE_KEY;                   ///< `"base"` - base code point.
+extern const QString UVS_GLYPH_KEY;                  ///< `"glyph"` - variation glyph index.
+extern const QString GLYPH_INDEX_KEY;                ///< `"glyphIndex"` - FreeType glyph index (version 5+).
+extern const QString GLYPH_NAME_KEY;                 ///< `"glyphName"` - glyph name (version 5+).
+extern const QString INK_MIN_X_KEY;                  ///< `"inkMinX"` - ink bounding box minimum X.
+extern const QString INK_MIN_Y_KEY;                  ///< `"inkMinY"` - ink bounding box minimum Y.
+extern const QString INK_MAX_X_KEY;                  ///< `"inkMaxX"` - ink bounding box maximum X.
+extern const QString INK_MAX_Y_KEY;                  ///< `"inkMaxY"` - ink bounding box maximum Y.
 /** @} */
 
 #endif // CONSTSTRINGS_HPP

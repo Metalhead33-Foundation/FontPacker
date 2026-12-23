@@ -14,10 +14,12 @@ QMAKE_LFLAGS += -fopenmp
 LIBS += -L$$OUT_PWD/../lib -L$$OUT_PWD -L$$PWD/../lib -lFontPackerCore
 LIBS += $$system(pkg-config --libs catch2)
 LIBS += -L/usr/local/lib64 -lspirv-cross-glsl -lspirv-cross-core -lglslang -lSPIRV -lglslang-default-resource-limits $$system(pkg-config --libs OpenCL) -lfreetype -lharfbuzz -lsvgtiny -fopenmp
+PRE_TARGETDEPS += $$OUT_PWD/../lib/libFontPackerCore.a
 
 SOURCES += \
     main.cpp \
     test_containers.cpp \
+    test_harfbuzz.cpp \
     test_opencl.cpp \
     test_gl_shaders.cpp \
     test_hlsl.cpp \

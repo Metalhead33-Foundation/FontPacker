@@ -14,6 +14,7 @@ SOURCES += \
     ConstStrings.cpp \
     FontOutlineDecompositionContext.cpp \
     GlHelpers.cpp \
+    HarfBuzzSupport.cpp \
     HugePreallocator.cpp \
     PreprocessedFontFace.cpp \
     QDataStreamHelper.cpp \
@@ -31,6 +32,7 @@ HEADERS += \
     ConstStrings.hpp \
     FontOutlineDecompositionContext.hpp \
     GlHelpers.hpp \
+    HarfBuzzSupport.hpp \
     HugePreallocator.hpp \
     Mallocator.hpp \
     PreprocessedFontFace.hpp \

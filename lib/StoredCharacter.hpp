@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <QByteArray>
 #include <QCborMap>
+#include <QString>
 #include "SDFGenerationArguments.hpp"
 
 /**
@@ -53,7 +54,9 @@ typedef struct FT_GlyphSlotRec_*  FT_GlyphSlot;
  * itself is never written with memcpy.
  */
 struct StoredCharacter {
-	static constexpr uint32_t CURRENT_VERSION = 3; ///< Glyph payload format version: 3 = float advances, 1/2 = raw 26.6 advances.
+	static constexpr uint32_t CURRENT_VERSION = 5; ///< Current container/glyph format version.
+	static constexpr uint32_t FLOAT_ADVANCE_VERSION = 3; ///< Version at which `advance_x`/`advance_y` became floats.
+	static constexpr uint32_t EXTENDED_GLYPH_VERSION = 5; ///< Version that adds glyph index, ink bounds, linear advances and glyph names.
 
 // Bitmap data
 bool valid;                    ///< Whether this glyph contains a payload. False = 1 byte on disk; true with an empty sdf is a valid empty glyph (e.g. space).
@@ -73,6 +76,16 @@ float horiAdvance;             ///< Horizontal advance in pixels (normally equal
 float vertBearingX;            ///< Vertical-layout bearing X in pixels; meaningful only when the face has vertical metrics.
 float vertBearingY;            ///< Vertical-layout bearing Y in pixels; meaningful only when the face has vertical metrics.
 float vertAdvance;             ///< Vertical advance in pixels; meaningful only when the face has vertical metrics.
+
+// Version 5 additions
+uint32_t glyphIndex = 0;       ///< FreeType glyph index (font input); 0 for SVG/unset.
+float linearHoriAdvance = 0.0f; ///< Unhinted linear horizontal advance, 16.16 fractional pixels converted to float (font input).
+float linearVertAdvance = 0.0f; ///< Unhinted linear vertical advance, 16.16 fractional pixels converted to float (font input).
+float inkMinX = 0.0f;          ///< Ink bounding box minimum X (pixels at em = L - P; SVG user units).
+float inkMinY = 0.0f;          ///< Ink bounding box minimum Y (baseline-relative, y up).
+float inkMaxX = 0.0f;          ///< Ink bounding box maximum X.
+float inkMaxY = 0.0f;          ///< Ink bounding box maximum Y.
+QString glyphName;             ///< Glyph name from `FT_Get_Glyph_Name`; may be empty.
 
 // The actual data
 QByteArray sdf;                ///< One encoded square SDF/MSDF/MSDFA image; codec = the font face's imageFormat.

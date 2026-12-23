@@ -145,6 +145,169 @@ TEST_CASE("PreprocessedFontFace CBOR v3 uses double advances and v2 uses integer
 	CHECK(v2Out.storedCharacters.value(0x41).advance_x == Approx(12.75f));
 }
 
+TEST_CASE("PreprocessedFontFace v4 binary round-trip preserves OpenType tables", "[binary][v4]")
+{
+	PreprocessedFontFace face = test::makeFace(4);
+	face.openTypeTables.insert(QByteArrayLiteral("GPOS"), QByteArray::fromHex("00010000"));
+	face.openTypeTables.insert(QByteArrayLiteral("cmap"), QByteArray::fromHex("deadbeef"));
+	const PreprocessedFontFace out = test::fontFromBinary(test::fontToBinary(face));
+
+	CHECK(out.version == 4);
+	REQUIRE(out.openTypeTables.size() == 2);
+	CHECK(out.hasOpenTypeTables());
+	CHECK(out.openTypeTables.value(QByteArrayLiteral("GPOS")) == QByteArray::fromHex("00010000"));
+	CHECK(out.openTypeTables.value(QByteArrayLiteral("cmap")) == QByteArray::fromHex("deadbeef"));
+	// Version 4 keeps the version 3 float advances.
+	CHECK(out.storedCharacters.value(0x41).advance_x == Approx(12.75f));
+	CHECK(out.storedCharacters.value(0x41).advance_y == Approx(0.25f));
+}
+
+TEST_CASE("PreprocessedFontFace v4 CBOR round-trip preserves OpenType tables", "[cbor][v4]")
+{
+	PreprocessedFontFace face = test::makeFace(4);
+	face.openTypeTables.insert(QByteArrayLiteral("GSUB"), QByteArray::fromHex("0102"));
+	face.openTypeTables.insert(QByteArrayLiteral("OS/2"), QByteArray::fromHex("0304"));
+	const QCborMap map = face.toCbor();
+	REQUIRE(map.contains(OPENTYPE_TABLES_KEY));
+
+	PreprocessedFontFace out;
+	out.fromCbor(map);
+	CHECK(out.version == 4);
+	REQUIRE(out.openTypeTables.size() == 2);
+	CHECK(out.openTypeTables.value(QByteArrayLiteral("GSUB")) == QByteArray::fromHex("0102"));
+	CHECK(out.openTypeTables.value(QByteArrayLiteral("OS/2")) == QByteArray::fromHex("0304"));
+}
+
+TEST_CASE("Older font face versions do not write OpenType tables", "[binary][v3][compat]")
+{
+	PreprocessedFontFace face = test::makeFace(3);
+	face.openTypeTables.insert(QByteArrayLiteral("GPOS"), QByteArray::fromHex("00010000"));
+	const PreprocessedFontFace out = test::fontFromBinary(test::fontToBinary(face));
+	CHECK(out.version == 3);
+	CHECK(out.openTypeTables.isEmpty());
+}
+
+TEST_CASE("A face without tables cannot create a HarfBuzz face", "[v4][harfbuzz]")
+{
+	const PreprocessedFontFace face = test::makeFace(4);
+	CHECK_FALSE(face.hasOpenTypeTables());
+	CHECK(face.createHarfBuzzFace() == nullptr);
+}
+
+TEST_CASE("PreprocessedFontFace v5 binary round-trip preserves extended metadata", "[binary][v5]")
+{
+	const PreprocessedFontFace face = test::makeExtendedFace();
+	const PreprocessedFontFace out = test::fontFromBinary(test::fontToBinary(face));
+
+	CHECK(out.version == 5u);
+	CHECK(out.styleName == face.styleName);
+	CHECK(out.postScriptName == face.postScriptName);
+	CHECK(out.styleFlags == face.styleFlags);
+	CHECK(out.numGlyphs == face.numGlyphs);
+	CHECK(out.faceFlags == face.faceFlags);
+	CHECK(out.weightClass == face.weightClass);
+	CHECK(out.widthClass == face.widthClass);
+	CHECK(out.charmapPlatformId == face.charmapPlatformId);
+	CHECK(out.charmapEncodingId == face.charmapEncodingId);
+	CHECK(out.charmapEncoding == face.charmapEncoding);
+	CHECK(out.bboxMinX == Approx(face.bboxMinX));
+	CHECK(out.bboxMinY == Approx(face.bboxMinY));
+	CHECK(out.bboxMaxX == Approx(face.bboxMaxX));
+	CHECK(out.bboxMaxY == Approx(face.bboxMaxY));
+	CHECK(out.underlinePosition == Approx(face.underlinePosition));
+	CHECK(out.underlineThickness == Approx(face.underlineThickness));
+	CHECK(out.maxAdvanceWidth == Approx(face.maxAdvanceWidth));
+	CHECK(out.maxAdvanceHeight == Approx(face.maxAdvanceHeight));
+	CHECK(out.xHeight == Approx(face.xHeight));
+	CHECK(out.capHeight == Approx(face.capHeight));
+	CHECK(out.strikeoutPosition == Approx(face.strikeoutPosition));
+	CHECK(out.strikeoutSize == Approx(face.strikeoutSize));
+	CHECK(out.subscriptXSize == Approx(face.subscriptXSize));
+	CHECK(out.subscriptYSize == Approx(face.subscriptYSize));
+	CHECK(out.subscriptXOffset == Approx(face.subscriptXOffset));
+	CHECK(out.subscriptYOffset == Approx(face.subscriptYOffset));
+	CHECK(out.superscriptXSize == Approx(face.superscriptXSize));
+	CHECK(out.superscriptYSize == Approx(face.superscriptYSize));
+	CHECK(out.superscriptXOffset == Approx(face.superscriptXOffset));
+	CHECK(out.superscriptYOffset == Approx(face.superscriptYOffset));
+	CHECK(out.caretRise == Approx(face.caretRise));
+	CHECK(out.caretRun == Approx(face.caretRun));
+	CHECK(out.caretOffset == Approx(face.caretOffset));
+	CHECK(out.horizontalLineGap == Approx(face.horizontalLineGap));
+	CHECK(out.verticalLineGap == Approx(face.verticalLineGap));
+	CHECK(out.horizontalClippingAscent == Approx(face.horizontalClippingAscent));
+	CHECK(out.horizontalClippingDescent == Approx(face.horizontalClippingDescent));
+	CHECK(out.verticalAscender == Approx(face.verticalAscender));
+	CHECK(out.verticalDescender == Approx(face.verticalDescender));
+
+	CHECK(out.variationAxes == face.variationAxes);
+	CHECK(out.namedInstances == face.namedInstances);
+	CHECK(out.localizedNames == face.localizedNames);
+	CHECK(out.bitmapStrikes == face.bitmapStrikes);
+	CHECK(out.trackKerning == face.trackKerning);
+	CHECK(out.variationSelectorGlyphs == face.variationSelectorGlyphs);
+	CHECK(out.codePointToGlyphIndex == face.codePointToGlyphIndex);
+	CHECK(out.glyphToCodePoints == face.glyphToCodePoints);
+
+	const StoredCharacter& expectedGlyph = face.storedCharacters.value(0x41);
+	REQUIRE(out.storedCharacters.contains(0x41));
+	const StoredCharacter& outGlyph = out.storedCharacters.value(0x41);
+	CHECK(outGlyph.glyphIndex == expectedGlyph.glyphIndex);
+	CHECK(outGlyph.linearHoriAdvance == Approx(expectedGlyph.linearHoriAdvance));
+	CHECK(outGlyph.linearVertAdvance == Approx(expectedGlyph.linearVertAdvance));
+	CHECK(outGlyph.inkMinX == Approx(expectedGlyph.inkMinX));
+	CHECK(outGlyph.inkMinY == Approx(expectedGlyph.inkMinY));
+	CHECK(outGlyph.inkMaxX == Approx(expectedGlyph.inkMaxX));
+	CHECK(outGlyph.inkMaxY == Approx(expectedGlyph.inkMaxY));
+	CHECK(outGlyph.glyphName == expectedGlyph.glyphName);
+
+	REQUIRE(out.glyphCharacters.contains(7));
+	const StoredCharacter& expectedExtra = face.glyphCharacters.value(7);
+	CHECK(out.glyphCharacters.value(7).glyphIndex == 7u);
+	CHECK(out.glyphCharacters.value(7).glyphName == expectedExtra.glyphName);
+	CHECK(out.glyphCharacters.value(7).inkMaxX == Approx(expectedExtra.inkMaxX));
+	CHECK(out.glyphCharacters.value(7).sdf == expectedExtra.sdf);
+
+	const StoredCharacter* foundMapped = out.findGlyph(5);
+	REQUIRE(foundMapped != nullptr);
+	CHECK(foundMapped->glyphIndex == 5u);
+	const StoredCharacter* foundExtra = out.findGlyph(7);
+	REQUIRE(foundExtra != nullptr);
+	CHECK(foundExtra->glyphName == expectedExtra.glyphName);
+}
+
+TEST_CASE("PreprocessedFontFace v5 CBOR round-trip preserves extended metadata", "[cbor][v5]")
+{
+	const PreprocessedFontFace face = test::makeExtendedFace();
+	PreprocessedFontFace out;
+	out.fromCbor(face.toCbor());
+
+	CHECK(out.version == 5u);
+	CHECK(out.styleName == face.styleName);
+	CHECK(out.postScriptName == face.postScriptName);
+	CHECK(out.weightClass == face.weightClass);
+	CHECK(out.widthClass == face.widthClass);
+	CHECK(out.underlinePosition == Approx(face.underlinePosition));
+	CHECK(out.xHeight == Approx(face.xHeight));
+	CHECK(out.capHeight == Approx(face.capHeight));
+	CHECK(out.variationAxes == face.variationAxes);
+	CHECK(out.namedInstances == face.namedInstances);
+	CHECK(out.localizedNames == face.localizedNames);
+	CHECK(out.bitmapStrikes == face.bitmapStrikes);
+	CHECK(out.trackKerning == face.trackKerning);
+	CHECK(out.variationSelectorGlyphs == face.variationSelectorGlyphs);
+	CHECK(out.codePointToGlyphIndex == face.codePointToGlyphIndex);
+	CHECK(out.glyphToCodePoints == face.glyphToCodePoints);
+	REQUIRE(out.storedCharacters.contains(0x41));
+	CHECK(out.storedCharacters.value(0x41).glyphName == QStringLiteral("A"));
+	CHECK(out.storedCharacters.value(0x41).inkMaxX == Approx(9.0f));
+	REQUIRE(out.glyphCharacters.contains(7));
+	CHECK(out.glyphCharacters.value(7).glyphName == QStringLiteral("fi"));
+	const StoredCharacter* found = out.findGlyph(7);
+	REQUIRE(found != nullptr);
+	CHECK(found->glyphIndex == 7u);
+}
+
 TEST_CASE("StoredVectorImage binary and CBOR round-trips preserve metadata and mipmaps", "[binary][cbor][wodi]")
 {
 	StoredVectorImage image;

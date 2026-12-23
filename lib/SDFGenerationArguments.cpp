@@ -34,6 +34,9 @@ void SDFGenerationArguments::fromArgs(const QVariantMap& args)
 	this->samples_to_check_y = args.value(SAMPLES_TO_CHECK_Y_KEY, 0).toUInt();
 	this->char_min = args.value(CHAR_MIN_KEY, 0).toUInt();
 	this->char_max = args.value(CHAR_MAX_KEY, 0xE007F).toUInt();
+	this->glyph_min = args.value(GLYPH_MIN_KEY, 0).toUInt();
+	this->glyph_max = args.value(GLYPH_MAX_KEY, 0).toUInt();
+	this->allGlyphs = args.contains(ALL_GLYPHS_KEY);
 	this->font_path = args.value(IN_FONT_KEY, DEFAULT_FONT_PATH).toString();
 	// Midpoint bias
 	if(args.contains(MIDPOINT_ADJUSTMENT_KEY)) {
