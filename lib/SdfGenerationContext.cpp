@@ -12,6 +12,8 @@
 
 #include "RGBA8888.hpp"
 #include "SdfGenerationContext.hpp"
+#include "HarfBuzzSupport.hpp"
+#include <memory>
 #include <stdexcept>
 #include <QTextStream>
 #include <cstdint>
@@ -466,6 +468,14 @@ void SdfGenerationContext::processFont(PreprocessedFontFace& output, const SDFGe
 	}
 	output.hasVert = FT_HAS_VERTICAL(face);
 	output.fontFamilyName = QString::fromUtf8(face->family_name);
+	// HarfBuzz reads the same font file so the container can carry the
+	// OpenType tables needed for shaping, and so kerning can be produced from
+	// the OpenType layout tables instead of only the legacy `kern` table.
+	std::unique_ptr<hb_face_t, decltype(&hb_face_destroy)> hbFace(
+		HarfBuzzSupport::openFaceFromFile(args.font_path), hb_face_destroy);
+	if(hbFace) {
+		output.openTypeTables = HarfBuzzSupport::extractTablesFromFace(hbFace.get());
+	}
 	error = FT_Set_Pixel_Sizes(face,to_scale,to_scale);
 	if ( error ) {
 		throw std::runtime_error("Failed to set character sizes.");
@@ -502,7 +512,13 @@ void SdfGenerationContext::processFont(PreprocessedFontFace& output, const SDFGe
 	}
 
 
-	if( FT_HAS_KERNING(face) )
+	if( hbFace && HarfBuzzSupport::hasKerningInfo(hbFace.get()) )
+	{
+		// HarfBuzz applies the full OpenType positioning model (GPOS, legacy
+		// kern and AAT), so fonts that only carry GPOS kerning are covered too.
+		output.kerning = HarfBuzzSupport::computeKerning(hbFace.get(), charcodeToGlyphIndex, to_scale);
+	}
+	else if( FT_HAS_KERNING(face) )
 	{
 		FT_Vector kernVector;
 		for( auto it = std::begin(charcodeToGlyphIndex); it != std::end(charcodeToGlyphIndex); ++it) {

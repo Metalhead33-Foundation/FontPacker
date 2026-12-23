@@ -69,6 +69,7 @@ const QString DISTANCE_RANGE_Y_KEY = QStringLiteral("distanceRangeY");
 const QString ENCODING_FLAGS_KEY = QStringLiteral("encodingFlags");
 const QString CBOR_MIDPOINT_ADJUSTMENT_KEY = QStringLiteral("midpointAdjustment");
 const QString KERNING_KEY = QStringLiteral("kerning");
+const QString OPENTYPE_TABLES_KEY = QStringLiteral("openTypeTables");
 const QString IMAGE_FORMAT_KEY = QStringLiteral("format");
 const QString FORCE_RASTER_KEY = QStringLiteral("forceraster");
 const QString GAMMA_CORRECT_KEY = QStringLiteral("gammacorrect");

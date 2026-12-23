@@ -144,6 +144,11 @@ void inspectFontFace(const QByteArray& bytes, QTextStream& out)
 	out << "distanceRange=(" << formatFloat(face.distanceRangeX) << ", " << formatFloat(face.distanceRangeY) << ")"
 		<< " encodingFlags=0x" << QString::number(face.encodingFlags, 16).rightJustified(8, QChar('0'))
 		<< " midpointAdjustment=" << formatFloat(face.midpointAdjustment) << '\n';
+	out << "openTypeTables=" << face.openTypeTables.size();
+	for(auto it = std::begin(face.openTypeTables); it != std::end(face.openTypeTables); ++it) {
+		out << ' ' << QString::fromLatin1(it.key()) << ':' << it.value().size();
+	}
+	out << '\n';
 	out << "glyphs=" << face.storedCharacters.size() << '\n';
 	for(auto it = std::begin(face.storedCharacters); it != std::end(face.storedCharacters); ++it) {
 		const StoredCharacter& glyph = it.value();

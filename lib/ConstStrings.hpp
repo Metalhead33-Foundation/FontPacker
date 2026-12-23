@@ -93,6 +93,7 @@ extern const QString DISTANCE_RANGE_Y_KEY;           ///< `"distanceRangeY"` - n
 extern const QString ENCODING_FLAGS_KEY;             ///< `"encodingFlags"` - bitmask of `StoredVectorImage::EncodingFlag` values baked into the pixels.
 extern const QString CBOR_MIDPOINT_ADJUSTMENT_KEY;   ///< `"midpointAdjustment"` - baked midpoint divisor (CBOR spelling; the CLI spelling is lower-case).
 extern const QString KERNING_KEY;                    ///< `"kerning"` - nested kerning map.
+extern const QString OPENTYPE_TABLES_KEY;            ///< `"openTypeTables"` - **version 4+:** map of 4-byte OpenType table tag to raw table bytes (HarfBuzz shaping data).
 extern const QString IMAGE_FORMAT_KEY;               ///< `"format"` - encoded image codec name.
 /** @} */
 

@@ -36,8 +36,8 @@ Read this before the tables; it prevents the most common misreading of the forma
    - `bitmap_padding` (`P`) - the border, in **logical pixels**, added on all four sides. It is **part of** `L`, not added on top of it.
    - `bitmap_size` (`S`) - the resolution of the image **actually stored** after downsampling. Square. Writers always store the real value; a legacy version 1 file may contain `0`, which means "no downsampling was requested" (the stored images are `L x L`).
 3. The glyph's content occupies the padded `(L - 2P) x (L - 2P)` box of the generation canvas, and it is **stretched anisotropically** to fill that box. The fit uses the **glyph metric box**: the FreeType metric box for fonts, and the SVG viewport for SVG input. The real aspect ratio comes back from `StoredCharacter::width` / `height` at runtime. All float metric fields keep their meaning in versions 2 and 3 (see "Units and provenance").
-4. For **font input**, every per-glyph metric is a **float in pixels** in the FreeType pixel space defined by `em = L - P`; they are not in font design units and not in final texels. **Version 3** stores `advance_x` / `advance_y` as float pixels too. Versions 1 and 2 stored those two fields as raw 26.6 fixed-point integers (version 1 SVG stored plain pixels); readers convert accordingly. For **SVG input**, all numeric fields are in SVG user units. See the "Units and provenance of the glyph metrics" section below.
-5. `.wodf` **version 2 and later** store the nominal signed-distance ranges (`distanceRangeX`/`Y`), the baked-transform `encodingFlags` and `midpointAdjustment`. Version 3 additionally stores float advances. Version 1 has neither. The range is only the nominal search radius, not an exact per-image scale (see "Distance value encoding").
+4. For **font input**, every per-glyph metric is a **float in pixels** in the FreeType pixel space defined by `em = L - P`; they are not in font design units and not in final texels. **Version 3 and later** store `advance_x` / `advance_y` as float pixels too. Versions 1 and 2 stored those two fields as raw 26.6 fixed-point integers (version 1 SVG stored plain pixels); readers convert accordingly. For **SVG input**, all numeric fields are in SVG user units. See the "Units and provenance of the glyph metrics" section below.
+5. `.wodf` **version 2 and later** store the nominal signed-distance ranges (`distanceRangeX`/`Y`), the baked-transform `encodingFlags` and `midpointAdjustment`. Version 3 additionally stores float advances, and **version 4** additionally stores raw OpenType tables (`openTypeTables`) so HarfBuzz can shape the font without the original file. Version 1 has neither. The range is only the nominal search radius, not an exact per-image scale (see "Distance value encoding").
 6. All multi-byte integers and floats are Big-Endian. `bool` is one byte. Variable-length strings are a `uint32` byte count (including the terminating NUL) followed by UTF-8 bytes and the NUL.
 
 ---
@@ -190,7 +190,7 @@ Consequences:
 
 - A shader can use a constant threshold of `0.5` and a screen-space antialiasing band regardless of glyph size.
 - `.wodf` **version 2 and later** store the nominal `distanceRangeX`/`Y`, `encodingFlags` and `midpointAdjustment`, exactly like `.wodi`. The range is `(samples/2 or P) * S / L`, i.e. the search radius expressed in level-0 texels. Because each image is normalised by its own observed maximum, the actual value range can be smaller; use the stored range as an upper bound (`screenPxRange`) rather than an exact conversion.
-- Version 1 files have no such fields and are **not** upgraded automatically. FontPacker reconstructs the nominal padding-based range (`P * S / L`) in memory for convenience, but keeps the file at its original version when rewriting, because the old bounds-based glyph layout and plain-pixel SVG advances cannot be converted without regeneration. Regenerate to obtain version 3.
+- Version 1 files have no such fields and are **not** upgraded automatically. FontPacker reconstructs the nominal padding-based range (`P * S / L`) in memory for convenience, but keeps the file at its original version when rewriting, because the old bounds-based glyph layout and plain-pixel SVG advances cannot be converted without regeneration. Regenerate to obtain version 4.
 - Transforms that were baked into the bytes are recorded in `encodingFlags` (see the `.wodi` section for the bit values). The Software backend still ignores `--invert`, `--gammacorrect` and `--midpointadjustment`, so those flags are only set by the OpenGL backend.
 
 ---
@@ -202,7 +202,7 @@ Consequences:
 ```
 PreprocessedFontFace {
     magic                   char[4]     "WODF"
-    version                 uint32_t    3 (current); 1 and 2 are still readable
+    version                 uint32_t    4 (current); 1, 2 and 3 are still readable
     familyNameSize          uint32_t    byte count including the NUL (minimum 1)
     familyName              uint8[]     UTF-8, familyNameSize bytes, ends with 0x00
     type                    uint8_t     SDFType
@@ -221,6 +221,8 @@ PreprocessedFontFace {
     distanceRangeY          float       version 2+: nominal encoded radius, level-0 texels
     encodingFlags           uint32_t    version 2+: bitmask of baked transforms
     midpointAdjustment      float       version 2+: baked midpoint divisor (if flagged)
+    openTypeTableCount      uint32_t    version 4+: number of stored OpenType tables
+    openTypeTables          OpenTypeTable[openTypeTableCount]  version 4+: raw shaping tables
     charCount               uint32_t    number of TOC entries == number of glyphs
     glyphTOC                GlyphTOC[charCount]
     kerning                 KerningMap
@@ -233,7 +235,7 @@ Absolute offsets, with `N = familyNameSize`:
 | Offset | Field | Type | Notes |
 |---|---|---|---|
 | 0 | `magic` | `char[4]` | `"WODF"` |
-| 4 | `version` | `uint32_t` | currently `3`; readers must accept `1`, `2` and `3`, and reject `0` and `> 3`. New generation writes 3; a loaded version 1 or 2 file keeps its version. |
+| 4 | `version` | `uint32_t` | currently `4`; readers must accept `1`, `2`, `3` and `4`, and reject `0` and `> 4`. New generation writes 4; a loaded older file keeps its version. |
 | 8 | `familyNameSize` | `uint32_t` | includes the NUL |
 | 12 | `familyName` | `uint8[N]` | UTF-8 with NUL |
 | `12+N` | `type` | `uint8_t` | see the "Type enumerations" section below |
@@ -252,12 +254,14 @@ Absolute offsets, with `N = familyNameSize`:
 | `12+N+47` | `distanceRangeY` | `float` | **version 2+ only** |
 | `12+N+51` | `encodingFlags` | `uint32_t` | **version 2+ only** |
 | `12+N+55` | `midpointAdjustment` | `float` | **version 2+ only** |
-| `12+N+59` | `charCount` | `uint32_t` | |
-| `12+N+63` | `glyphTOC` | `GlyphTOC[charCount]` | 8 bytes each |
+| `12+N+59` | `openTypeTableCount` | `uint32_t` | **version 4+ only**; absent from versions 1-3 |
+| `12+N+63` | `openTypeTables` | `OpenTypeTable[openTypeTableCount]` | **version 4+ only**; variable size (4-byte tag + `uint32` length + bytes each) |
+| `12+N+59` | `charCount` | `uint32_t` | **versions 1-3 only**; in version 4 it follows the OpenType table section |
+| `12+N+63` | `glyphTOC` | `GlyphTOC[charCount]` | **versions 1-3 only**; version 4: after the OpenType table section |
 | ... | `kerning` | `KerningMap` | see below |
 | ... | `glyphData` | - | each entry starts at the absolute offset stored in the TOC |
 
-In a version 1 file the four version-2+ fields are absent, so `charCount` is at `12+N+43` and the TOC starts at `12+N+47`. Versions 2 and 3 have identical header layout; version 3 only changes the glyph advance encoding.
+In a version 1 file the four version-2+ fields are absent, so `charCount` is at `12+N+43` and the TOC starts at `12+N+47`. Versions 2 and 3 have identical header layout; version 3 only changes the glyph advance encoding. Version 4 adds the OpenType table section after the fixed header: `openTypeTableCount`, then that many `OpenTypeTable` entries, and only then `charCount` and the TOC. `openTypeTableCount` may be 0 (for example for an SVG-backed face); the section is then a single zero `uint32_t`.
 
 ### Face metrics
 
@@ -323,7 +327,37 @@ Vec2f {
 }
 ```
 
-`kerning` is in pixels at `em = L - P` (FreeType's `FT_Get_Kerning` with `FT_KERNING_DEFAULT`, converted from 26.6), i.e. the same space as `horiAdvance` and `width`/`height`. It is not in final texels.
+`kerning` is in pixels at `em = L - P`, i.e. the same space as `horiAdvance` and `width`/`height`. It is not in final texels. For **version 4** font faces the map is produced by HarfBuzz shaping (see the next section), which applies the full OpenType `GPOS` / legacy `kern` / AAT positioning model and therefore also covers fonts that only carry GPOS kerning. Older files were produced with `FT_Get_Kerning(face, ..., FT_KERNING_DEFAULT)` converted from 26.6; for a font whose only kerning source is the legacy `kern` table the two produce the same pair values.
+
+The map stores one simple pair adjustment per code-point pair. It cannot represent contextual or ligature-dependent positioning; for that, use the stored OpenType tables with HarfBuzz.
+
+### HarfBuzz tables (version 4)
+
+Version 4 stores the raw OpenType tables HarfBuzz needs to shape and lay out text from the `.wodf` alone, so the original font file does not have to be shipped. Each table is stored verbatim, keyed by its 4-byte OpenType tag:
+
+```
+OpenTypeTable {
+    tag         char[4]     OpenType table tag, e.g. "GPOS", "cmap", "OS/2"
+    length      uint32_t    byte length of the table
+    data        uint8_t[length]
+}
+```
+
+`openTypeTables` is a `QMap<QByteArray,QByteArray>` serialized in ascending tag order (so the binary layout is deterministic). A consumer can rebuild a shaping face with `hb_face_builder_create()` + `hb_face_builder_add_table()`; `PreprocessedFontFace::createHarfBuzzFace()` does exactly that, copying the bytes so the face is independent of the container object.
+
+Stored tags (`HarfBuzzSupport::storedTableTags()`):
+
+| Group | Tags |
+|---|---|
+| Mapping, metrics, identity | `OS/2`, `cmap`, `head`, `hhea`, `hmtx`, `maxp`, `name`, `post`, `vhea`, `vmtx`, `VORG` |
+| OpenType layout | `BASE`, `GDEF`, `GSUB`, `GPOS`, `JSTF`, `MATH` |
+| Legacy/AAT layout | `ankr`, `feat`, `kern`, `kerx`, `lcar`, `mort`, `morx`, `trak` |
+| Variable fonts | `HVAR`, `MVAR`, `STAT`, `VVAR`, `avar`, `cvar`, `fvar`, `gvar` |
+| Adjacent metadata | `COLR`, `CPAL`, `meta` |
+
+Glyph outline and bitmap tables (`glyf`, `loca`, `CFF `, `CFF2`, `EBDT`/`EBLC`/`EBSC`, `CBDT`/`CBLC`, `sbix`) and the SVG colour-glyph table (`SVG `) are **not** stored: the SDF tiles replace outlines, and the container has no colour-glyph payload. A variable font that needs `gvar` deltas for outline variations therefore only retains shaping/metrics tables, not outline variations.
+
+For an SVG-backed version 4 face `openTypeTables` is empty (there is no source font).
 
 ---
 
@@ -356,9 +390,9 @@ StoredCharacter {
 
 **Size arithmetic:** after the 1-byte `valid`, there are six 4-byte layout fields (24 bytes) and 8 floats (32 bytes), so the fixed part is **56 bytes**, followed by `sdfLength` (4 bytes). Therefore a valid glyph occupies **61 bytes + `sdfLength`**; an invalid glyph occupies exactly **1 byte**. Version 3 only reinterprets `advance_x`/`advance_y`; their size and offsets are unchanged.
 
-**Advance encoding by version:** versions 1 and 2 write `advance_x`/`advance_y` as `uint32_t` raw 26.6 fixed-point values; divide by 64 after reading. The exception is a version 1 SVG-backed font face, which stored plain viewport pixels in those fields. Version 3 writes them as IEEE-754 `float` pixels directly. A writer must use the container version, not `StoredCharacter` defaults, when serialising a loaded older file.
+**Advance encoding by version:** versions 1 and 2 write `advance_x`/`advance_y` as `uint32_t` raw 26.6 fixed-point values; divide by 64 after reading. The exception is a version 1 SVG-backed font face, which stored plain viewport pixels in those fields. Version 3 and later write them as IEEE-754 `float` pixels directly. A writer must use the container version, not `StoredCharacter` defaults, when serialising a loaded older file.
 
-### Version 2/3 header fields
+### Version 2-4 header fields
 
 `distanceRangeX`, `distanceRangeY`, `encodingFlags` and `midpointAdjustment` have exactly the same meaning and bit layout as in `StoredVectorImage` (see "Distance and encoding fields" below). They describe the generation run that produced every glyph in the file:
 
@@ -366,7 +400,7 @@ StoredCharacter {
 - the flags record which post-processing transforms are baked into the pixels;
 - `midpointAdjustment` is the divisor when `EncodingHasMidpointAdjustment` is set, otherwise `1.0`.
 
-The backend still normalises each image by its own observed maximum distance, so the stored range is an upper bound, not an exact per-glyph scale. Version 1 files have no such fields; the reader reconstructs `P * S / L` in memory for convenience. Loading a version 1 or 2 file and writing it back keeps the original version, because the glyph layout/advance encoding cannot be converted without regeneration. Versions 2 and 3 share this header exactly; version 3 only changes `advance_x`/`advance_y` inside each glyph record from raw 26.6 integers to floats. `--format` re-encodes the stored images and `--intendedsize` rescales them (see README, "Repacking stored containers"); those are the only generation-like options that apply to a loaded file.
+The backend still normalises each image by its own observed maximum distance, so the stored range is an upper bound, not an exact per-glyph scale. Version 1 files have no such fields; the reader reconstructs `P * S / L` in memory for convenience. Loading a version 1 or 2 file and writing it back keeps the original version, because the glyph layout/advance encoding cannot be converted without regeneration. Versions 2 and 3 share this header exactly; version 3 only changes `advance_x`/`advance_y` inside each glyph record from raw 26.6 integers to floats. Version 4 keeps the version 3 float advances and adds the OpenType table section described under "HarfBuzz tables (version 4)". `--format` re-encodes the stored images and `--intendedsize` rescales them (see README, "Repacking stored containers"); those are the only generation-like options that apply to a loaded file.
 
 
 ### Units and provenance of the glyph metrics
@@ -380,11 +414,12 @@ The backend still normalises each image by its own observed maximum distance, so
 > **Version 2** uses the version 2/3 metric semantics described below, but still
 > stores `advance_x` / `advance_y` as raw 26.6 integers on disk.
 >
-> The table below describes **version 3** output, where every advance is a float.
+> The table below describes **version 3 and 4** output, where every advance is a
+> float.
 
-For **font input**, every float field is in pixels, in the FreeType pixel space where 1 em = `bitmap_logical_size - bitmap_padding`; they are not in font units and not in stored texels. In version 3 `advance_x` and `advance_y` are float pixels as well; reading a version 1 or 2 file divides the stored 26.6 integers by 64, except version 1 SVG files, whose advances were plain pixels.
+For **font input**, every float field is in pixels, in the FreeType pixel space where 1 em = `bitmap_logical_size - bitmap_padding`; they are not in font units and not in stored texels. In version 3 and later `advance_x` and `advance_y` are float pixels as well; reading a version 1 or 2 file divides the stored 26.6 integers by 64, except version 1 SVG files, whose advances were plain pixels.
 
-For **SVG input**, every numeric glyph field is in **SVG user units**: `width`/`height` and `horiAdvance` are the viewport size, the float metric box is the viewport, and `advance_x`/`advance_y` are the viewport size as floats (version 3; 26.6 integers in version 2).
+For **SVG input**, every numeric glyph field is in **SVG user units**: `width`/`height` and `horiAdvance` are the viewport size, the float metric box is the viewport, and `advance_x`/`advance_y` are the viewport size as floats (version 3/4; 26.6 integers in version 2).
 
 | Field | Source in the code | Unit | Meaning |
 |---|---|---|---|
@@ -393,8 +428,8 @@ For **SVG input**, every numeric glyph field is in **SVG user units**: `width`/`
 | `height` | `FT_GlyphSlot.bitmap.rows` / SVG viewport | whole pixels | Same, vertically. |
 | `bearing_x` | `FT_GlyphSlot.bitmap_left` | whole pixels | Horizontal offset from the pen origin to the left edge of the glyph box. Signed. Always 0 for SVG input. |
 | `bearing_y` | `FT_GlyphSlot.bitmap_top` | whole pixels | Vertical offset from the baseline **up** to the top edge of the glyph box. Signed. Always 0 for SVG input. |
-| `advance_x` | `FT_GlyphSlot.advance.x` / SVG viewport | **float pixels** (v3) | FreeType 26.6 converted to float. Versions 1/2 store raw 26.6 integers (version 1 SVG: plain pixels). |
-| `advance_y` | `FT_GlyphSlot.advance.y` / SVG viewport | **float pixels** (v3) | Same convention; usually 0 for horizontal fonts. |
+| `advance_x` | `FT_GlyphSlot.advance.x` / SVG viewport | **float pixels** (v3+) | FreeType 26.6 converted to float. Versions 1/2 store raw 26.6 integers (version 1 SVG: plain pixels). |
+| `advance_y` | `FT_GlyphSlot.advance.y` / SVG viewport | **float pixels** (v3+) | Same convention; usually 0 for horizontal fonts. |
 | `metricWidth` | `FT_GlyphSlot.metrics.width` / SVG viewport width | float pixels | The metric-box width used by the fit. **Not** modified by the fit. |
 | `metricHeight` | `FT_GlyphSlot.metrics.height` / SVG viewport height | float pixels | The metric-box height used by the fit. |
 | `horiBearingX` | `FT_GlyphSlot.metrics.horiBearingX` / 0 | float pixels | Sub-pixel left bearing of the metric box. |
@@ -507,7 +542,7 @@ Conversely, source coordinates map to logical texture pixels by `x_tex = P + (x 
 ## Reading algorithm (font)
 
 1. Read `magic` (`char[4]`). It must be `WODF` (`57 4F 44 46`).
-2. Read `version` (`uint32_t`). Supported values: `1`, `2` and `3`; reject `0` and anything greater.
+2. Read `version` (`uint32_t`). Supported values: `1`, `2`, `3` and `4`; reject `0` and anything greater.
 3. Read `familyNameSize` (`uint32_t`, includes the NUL).
 4. Read `familyNameSize` bytes of UTF-8; the last byte is `0x00`.
 5. Read the metadata in exactly this order:
@@ -518,6 +553,7 @@ Conversely, source coordinates map to logical texture pixels by `x_tex = P + (x 
    - `ascender`, `descender`, `faceHeight`, `maxAdvance` (`float` each);
    - `unitsPerEm` (`uint32_t`);
    - **version 2+ only:** `distanceRangeX`, `distanceRangeY` (`float`), `encodingFlags` (`uint32_t`), `midpointAdjustment` (`float`);
+   - **version 4+ only:** `openTypeTableCount` (`uint32_t`), then that many `OpenTypeTable` entries (`char[4] tag`, `uint32 length`, `length` raw bytes); skip this section for versions 1-3;
    - `charCount` (`uint32_t`).
 6. Read `charCount` TOC entries of 8 bytes each (`codePoint`, `offset`).
 7. Read the kerning map: `uint32 size`, then per entry `uint32 firstChar`, `uint32 pairCount`, then per pair `uint32 secondChar`, `float x`, `float y`.
@@ -533,11 +569,11 @@ A reader may ignore the TOC and read glyphs sequentially only if it also reads t
 
 ## Writing algorithm (font)
 
-1. Write magic and the container `version` (`3` for new generation; a loaded version 1 or 2 file keeps its version), then `uint32(utf8.size() + 1)`, the UTF-8 bytes and a `0x00`.
-2. Write the metadata fields in the order listed above. Write the four version-2+ fields only when `version >= 2`. Use `charCount = storedCharacters.size()` and resolve `bitmap_size` to the real `S`.
+1. Write magic and the container `version` (`4` for new generation; a loaded older file keeps its version), then `uint32(utf8.size() + 1)`, the UTF-8 bytes and a `0x00`.
+2. Write the metadata fields in the order listed above. Write the four version-2+ fields only when `version >= 2`. When `version >= 4`, write `openTypeTableCount` and each table (`char[4] tag`, `uint32 length`, raw bytes) in ascending tag order. Use `charCount = storedCharacters.size()` and resolve `bitmap_size` to the real `S`.
 3. Remember the current position, then write `charCount` zeroed 8-byte TOC placeholders.
 4. Write the kerning map (size-prefixed nested maps).
-5. For each glyph in code-point order: remember the absolute position, write `StoredCharacter` (bool, layout fields, advances as floats for version 3 or raw 26.6 for versions 1/2, the 8 metric floats, `uint32 sdfLength`, raw bytes), and record `(codePoint, offset)`.
+5. For each glyph in code-point order: remember the absolute position, write `StoredCharacter` (bool, layout fields, advances as floats for version 3+ or raw 26.6 for versions 1/2, the 8 metric floats, `uint32 sdfLength`, raw bytes), and record `(codePoint, offset)`.
 6. Seek back to the remembered TOC position and overwrite the placeholders with the `(codePoint, offset)` pairs.
 
 This is exactly what `PreprocessedFontFace::toData` does; it requires a seekable device.
@@ -569,7 +605,7 @@ The code below mirrors `StoredCharacter::fromData` and `PreprocessedFontFace::fr
 def read_font(f):
     assert read_bytes(f, 4) == b'WODF'
     version = read_u32(f)
-    assert version in (1, 2, 3)
+    assert version in (1, 2, 3, 4)
 
     name_size = read_u32(f)            # includes the NUL
     family_name = read_bytes(f, name_size)[:-1].decode('utf-8')
@@ -595,18 +631,23 @@ def read_font(f):
         distance_range_x = distance_range_y = 0.0   # unknown in v1
         encoding_flags = 0
         midpoint_adj = 1.0
+    open_type_tables = {}
+    if version >= 4:
+        for _ in range(read_u32(f)):
+            tag = read_bytes(f, 4).decode('latin-1')
+            open_type_tables[tag] = read_bytes(f, read_u32(f))
     char_count  = read_u32(f)
 
     toc = [(read_u32(f), read_u32(f)) for _ in range(char_count)]
     kerning = read_kerning(f)
 
     glyphs = {}
+    legacy_svg = (version == 1 and family_name == 'SVG')
     for code_point, offset in toc:
         f.seek(offset)
         glyphs[code_point] = read_stored_character(f, version, legacy_svg)
 
     S = bitmap_size if bitmap_size else L
-    legacy_svg = (version == 1 and family_name == 'SVG')
     if version < 2 and L:
         distance_range_x = distance_range_y = P * S / L   # nominal reconstruction
     return dict(family=family_name, L=L, S=S, P=P, glyphs=glyphs,
@@ -616,7 +657,8 @@ def read_font(f):
                 distance_range_x=distance_range_x,
                 distance_range_y=distance_range_y,
                 encoding_flags=encoding_flags,
-                midpoint_adjustment=midpoint_adj)
+                midpoint_adjustment=midpoint_adj,
+                open_type_tables=open_type_tables)
 
 def read_kerning(f):
     result = {}
@@ -688,8 +730,9 @@ CBOR files carry the same data. The discriminator is the `containerType` string;
 | `midpointAdjustment` | float | **version 2+:** baked midpoint divisor |
 | `glyphs` | map: integer code point -> glyph map | `storedCharacters` |
 | `kerning` | map: first -> (map: second -> `[x, y]`) | `kerning` |
+| `openTypeTables` | map: 4-character table tag string -> byte string | **version 4+:** `openTypeTables` (omitted when empty) |
 
-Version 1 CBOR files omit the four version-2+ keys; the reader defaults them to `0, 0, 0, 1.0` and `dimensions` may be `0`. In version 3 CBOR files `advance_x` and `advance_y` are floats; in versions 1 and 2 they are integers containing raw 26.6 values (version 1 SVG: plain pixels).
+Version 1 CBOR files omit the four version-2+ keys; the reader defaults them to `0, 0, 0, 1.0` and `dimensions` may be `0`. In version 3 and 4 CBOR files `advance_x` and `advance_y` are floats; in versions 1 and 2 they are integers containing raw 26.6 values (version 1 SVG: plain pixels). Version 4 adds the optional `openTypeTables` map (tag string -> raw table bytes); older CBOR files simply omit it.
 
 Glyph map keys: `valid`, `width`, `height`, `bearing_x`, `bearing_y`, `advance_x`, `advance_y`, `metricsWidth`, `metricsHeight`, `horiBearingX`, `horiBearingY`, `horiAdvance`, `vertBearingX`, `vertBearingY`, `vertAdvance`, `sdf` (byte string).
 
@@ -719,15 +762,16 @@ Glyph map keys: `valid`, `width`, `height`, `bearing_x`, `bearing_y`, `advance_x
 - **`bitmap_size == 0` only occurs in version 1 files.** It means "the stored images are `L x L`". Writers always store the real size. Do not divide by it; resolve `S = bitmap_size ? bitmap_size : L` first.
 - **Padding is not added twice.** `L` already contains `P`. The drawable content box is `L - 2P`.
 - **The FreeType em size is `L - P`, not `L - 2P`.** Metrics are measured at `em = L - P`, then the glyph is re-stretched to the metric box inside the `L - 2P` content box. Do not convert metrics using `L - 2P` unless you are explicitly computing texture texel density.
-- **Advance encoding depends on the version.** Version 3 stores `advance_x` / `advance_y` as float pixels; versions 1 and 2 store raw 26.6 integers (version 1 SVG: plain pixels). Always pass the container version — and the version 1 SVG exception — when parsing or writing glyphs. `horiAdvance` / `vertAdvance` are float-pixel equivalents in every version.
+- **Advance encoding depends on the version.** Version 3 and later store `advance_x` / `advance_y` as float pixels; versions 1 and 2 store raw 26.6 integers (version 1 SVG: plain pixels). Always pass the container version — and the version 1 SVG exception — when parsing or writing glyphs. `horiAdvance` / `vertAdvance` are float-pixel equivalents in every version.
 - **The float metric fields are the metric box.** In versions 2 and 3 they are not overwritten by the fit: `metricWidth`/`metricHeight`/`horiBearingX`/`horiBearingY` describe the box the glyph was stretched from. For SVG input that box is the viewport.
 - **`width` / `height` are intended layout pixels, not texture pixels.** The texture is `S x S` for every glyph in the font; the glyph's content box inside it is `S_in` texels wide. For SVG input they are the viewport size.
 - **Each glyph image is independently normalised.** `0.5` is the contour in every image, but the value at distance `d` from the contour is not a constant multiple of `d`.
-- **Versions 2 and 3 record the nominal ranges and baked transforms.** `distanceRangeX`/`Y`, `encodingFlags` and `midpointAdjustment` are present and match `.wodi`; version 1 files have none. The range is still the nominal search radius, not an exact per-image scale.
+- **Version 2 and later record the nominal ranges and baked transforms.** `distanceRangeX`/`Y`, `encodingFlags` and `midpointAdjustment` are present and match `.wodi`; version 1 files have none. The range is still the nominal search radius, not an exact per-image scale. Version 4 additionally stores `openTypeTables` for HarfBuzz.
 - **Empty vs. invalid glyphs.** `valid == false` consumes one byte and is used for glyphs that could not be generated; `valid == true` with `sdfLength == 0` is a valid empty glyph such as a space. Both can appear in a TOC.
 - **The TOC is the index.** Offsets are absolute from the beginning of the file; a glyph blob never needs alignment. The file must be seekable.
 - **No global glyph ordering guarantee beyond the writer's `QMap` order.** Sort or index by code point if your code depends on order.
-- **Versioning is strict.** Version `0` and versions above `CURRENT_VERSION` are rejected by the reference reader. The reader accepts versions 1, 2 and 3; new generation writes 3, while a loaded version 1 or 2 file keeps its version. Add new fields or reinterpret existing ones only by bumping the version.
+- **Versioning is strict.** Version `0` and versions above `CURRENT_VERSION` are rejected by the reference reader. The reader accepts versions 1, 2, 3 and 4; new generation writes 4, while a loaded older file keeps its version. Add new fields or reinterpret existing ones only by bumping the version.
+- **Version 4 tables are shaping data, not outlines.** `openTypeTables` contains `cmap`, metrics, layout and variation tables for HarfBuzz, not the glyph outlines: `glyf`, `loca`, `CFF `, `CFF2` and bitmap/colour glyph tables are deliberately omitted because the SDF tiles are the glyph imagery. Do not use the stored tables to rasterise outlines.
 - **Mipmaps belong to `.wodi` only.** A `.wodf` glyph stores exactly one image; level-of-detail generation is the engine's job (or use a `.wodi`).
 - **CBOR is not binary-compatible.** The CBOR key for `bitmap_size` is the legacy `dimensions`; a tool that looks for a key literally named `bitmap_size` will not find it.
 
@@ -768,8 +812,9 @@ The generation mode (`Software`, `OpenGL`, `OpenCL`) is a runtime choice and is 
 
 ## Minimum viable runtime checklist
 
-1. Parse the header (versions 1, 2 or 3); resolve `S = bitmap_size ? bitmap_size : bitmap_logical_size`.
+1. Parse the header (versions 1, 2, 3 or 4); resolve `S = bitmap_size ? bitmap_size : bitmap_logical_size`.
 2. Decode each glyph's `sdf` with `imageFormat` into an `S x S` texture (or atlas cell).
 3. Keep `width`, `height`, `bearing_x`, `bearing_y`, `advance_*`, `kerning` in layout space.
 4. Expand the quad by `padX = width * P / (L - 2P)` and `padY = height * P / (L - 2P)` on each side, and map the full tile UVs to the expanded quad. This applies to font and SVG glyphs alike; SVG `width`/`height` are the viewport.
-5. Threshold the SDF at `0.5`; derive the antialiasing width from screen-space derivatives (`dFdx`/`dFdy`), which handles the anisotropic stretch. If you need the nominal encoded radius, use `distanceRangeX/Y` (version 2/3 `.wodf` and all `.wodi`).
+5. Threshold the SDF at `0.5`; derive the antialiasing width from screen-space derivatives (`dFdx`/`dFdy`), which handles the anisotropic stretch. If you need the nominal encoded radius, use `distanceRangeX/Y` (version 2+ `.wodf` and all `.wodi`).
+6. **Optional, version 4:** rebuild a HarfBuzz face from `openTypeTables` (`hb_face_builder_create()` + `hb_face_builder_add_table()`), then shape with `hb_font_create()` + `hb_ot_font_set_funcs()`. This gives full OpenType/AAT shaping and positioning from the `.wodf` alone, without shipping the original font.

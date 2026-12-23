@@ -18,6 +18,7 @@ LIBS += -L/usr/local/lib64 -lspirv-cross-glsl -lspirv-cross-core -lglslang -lSPI
 SOURCES += \
     main.cpp \
     test_containers.cpp \
+    test_harfbuzz.cpp \
     test_opencl.cpp \
     test_gl_shaders.cpp \
     test_hlsl.cpp \

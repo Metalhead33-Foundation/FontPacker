@@ -117,13 +117,18 @@ QDataStream &operator>>(QDataStream &stream, KerningMap &processedFontFace);
  * defined `bitmap_size` to always contain the actual stored square size.
  * Version 3 additionally changes every glyph's `advance_x` / `advance_y` from
  * a raw 26.6 fixed-point integer to a **float in pixels**; the field size is
- * unchanged, so all offsets are identical. New generation writes version 3.
- * The reader accepts versions 1, 2 and 3. A loaded older file stays at its
- * original version when rewritten, because its glyph layout/advance encoding
- * cannot be converted to the version 3 layout semantics without regeneration.
- * Version 1 also uses the old bounds-based vector fit and stores plain pixel
- * advances for SVG-backed faces; version 2 uses the current metric semantics
- * but still stores raw 26.6 advances.
+ * unchanged, so all offsets are identical.
+ * Version 4 adds a section of raw OpenType tables (`openTypeTables`) after the
+ * fixed header, holding the shaping/layout tables HarfBuzz needs (`cmap`,
+ * `hmtx`, `GSUB`, `GPOS`, ...) so that an application can shape text from the
+ * container alone without the original font file. Version 4 keeps the version
+ * 3 float advances. New generation writes version 4. The reader accepts
+ * versions 1, 2, 3 and 4. A loaded older file stays at its original version
+ * when rewritten, because its glyph layout/advance encoding (and, for versions
+ * below 4, its absence of HarfBuzz tables) cannot be converted without the
+ * original font. Version 1 also uses the old bounds-based vector fit and stores
+ * plain pixel advances for SVG-backed faces; version 2 uses the current metric
+ * semantics but still stores raw 26.6 advances.
  *
  * @note `distanceRangeX/Y` are the same **nominal** values stored by
  *       StoredVectorImage: `(samples/2 or padding) * S / L`. Both backends
@@ -132,9 +137,11 @@ QDataStream &operator>>(QDataStream &stream, KerningMap &processedFontFace);
  *       For a version 1 file the fields are reconstructed in memory from `P`,
  *       `S` and `L` but are not written back.
  */
+struct hb_face_t;
+
 struct PreprocessedFontFace {
 	static constexpr std::array<char,4> BINARY_MAGIC{{'W','O','D','F'}}; ///< Magic bytes at the start of every `.wodf` file.
-	static constexpr uint32_t CURRENT_VERSION = StoredCharacter::CURRENT_VERSION; ///< Current `.wodf` format version (tied to the glyph advance encoding); readers accept 1, 2 and 3 and reject 0 and values above this.
+	static constexpr uint32_t CURRENT_VERSION = 4; ///< Current `.wodf` format version: 4 adds the HarfBuzz OpenType table section. Readers accept 1-4 and reject 0 and values above this. `StoredCharacter::CURRENT_VERSION` (3) remains the float-advance threshold.
 
 	uint32_t version = CURRENT_VERSION;        ///< Serialization format version written to the header.
 	QString fontFamilyName;                    ///< Font family name, serialized as length-prefixed UTF-8 (NUL included).
@@ -154,8 +161,27 @@ struct PreprocessedFontFace {
 	float distanceRangeY = 0.0f;               ///< **Version 2+:** nominal encoded radius in Y, in level-0 texels; same formula as X.
 	uint32_t encodingFlags = 0;                ///< **Version 2+:** bitmask of StoredVectorImage::EncodingFlag values describing transforms baked into the pixels.
 	float midpointAdjustment = 1.0f;          ///< **Version 2+:** baked midpoint divisor; only meaningful when EncodingHasMidpointAdjustment is set.
-	KerningMap kerning;                        ///< Sparse kerning table; offsets are pixels at em = L - P.
+	KerningMap kerning;                        ///< Sparse kerning table; offsets are pixels at em = L - P. For font input it is filled from HarfBuzz shaping when the face has positioning kerning, otherwise from `FT_Get_Kerning`.
 	QMap<uint32_t,StoredCharacter> storedCharacters; ///< Glyph payloads keyed by Unicode code point.
+	QMap<QByteArray,QByteArray> openTypeTables; ///< **Version 4+:** raw OpenType tables needed by HarfBuzz shaping (`cmap`, `hmtx`, `GSUB`, `GPOS`, ...), keyed by 4-byte table tag. Empty for SVG-backed faces and legacy files.
+
+	/**
+	 * @brief Whether the face carries stored HarfBuzz OpenType tables.
+	 * @return True if `openTypeTables` is non-empty.
+	 */
+	bool hasOpenTypeTables() const { return !openTypeTables.isEmpty(); }
+
+	/**
+	 * @brief Build a HarfBuzz face from the stored OpenType tables.
+	 *
+	 * The returned face copies the table bytes, so it is independent of this
+	 * object's lifetime. Callers own the result and must release it with
+	 * `hb_face_destroy`. The face can be passed to `hb_font_create` followed by
+	 * `hb_ot_font_set_funcs` to shape text exactly like the original font,
+	 * without shipping that font.
+	 * @return A new `hb_face_t`, or `nullptr` when no tables are stored.
+	 */
+	hb_face_t* createHarfBuzzFace() const;
 
 	/**
 	 * @brief Serialize to CBOR format.

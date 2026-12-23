@@ -12,6 +12,7 @@
 #include "PreprocessedFontFace.hpp"
 #include "StoredCharacter.hpp"
 #include "ConstStrings.hpp"
+#include "HarfBuzzSupport.hpp"
 #include <harfbuzz/hb-ft.h>
 #include <QTextStream>
 #include <ft2build.h>
@@ -23,6 +24,7 @@
 #include <algorithm>
 #include <cstring>
 #include <cstdlib>
+#include <limits>
 #include <vector>
 #include <cmath>
 #include <stdexcept>
@@ -87,6 +89,13 @@ void PreprocessedFontFace::toCbor(QCborMap& cbor) const
 		tmpMap.insert(it.key(),glyphMap);
 	}
 	cbor.insert(GLYPHS_KEY, tmpMap);
+	if(version >= 4 && !openTypeTables.isEmpty()) {
+		QCborMap tableMap;
+		for(auto it = std::begin(openTypeTables); it != std::end(openTypeTables); ++it) {
+			tableMap.insert(QString::fromLatin1(it.key()), it.value());
+		}
+		cbor.insert(OPENTYPE_TABLES_KEY, tableMap);
+	}
 	QCborMap kerningMap;
 	for(auto it = std::begin(kerning) ; it != std::end(kerning) ; ++it ) {
 		QCborMap kerningMap2;
@@ -154,6 +163,17 @@ void PreprocessedFontFace::fromCbor(const QCborMap& cbor)
 		}
 		kerning.insert(it.key().toInteger(),perCharKern);
 	}
+	if(cbor.contains(OPENTYPE_TABLES_KEY)) {
+		const QCborMap tableMap = cbor[OPENTYPE_TABLES_KEY].toMap();
+		for(auto it = std::begin(tableMap); it != std::end(tableMap); ++it) {
+			const QByteArray tag = it.key().toString().toLatin1();
+			if(tag.size() != 4) continue;
+			const QByteArray contents = it.value().toByteArray();
+			if(!contents.isEmpty()) {
+				openTypeTables.insert(tag, contents);
+			}
+		}
+	}
 	if(!cbor.contains(DISTANCE_RANGE_X_KEY) && bitmap_logical_size) {
 		// Old CBOR files may omit both the fields and an explicit version.
 		const float storedSize = static_cast<float>(bitmap_size ? bitmap_size : bitmap_logical_size);
@@ -178,6 +198,19 @@ void PreprocessedFontFace::toData(QDataStream& dataStream) const
 	dataStream << ascender << descender << faceHeight << maxAdvance << unitsPerEm;
 	if(version >= 2) {
 		dataStream << distanceRangeX << distanceRangeY << encodingFlags << midpointAdjustment;
+	}
+	if(version >= 4) {
+		dataStream << static_cast<uint32_t>(openTypeTables.size());
+		for(auto it = std::begin(openTypeTables); it != std::end(openTypeTables); ++it) {
+			if(it.key().size() != 4) {
+				throw std::runtime_error("OpenType table tags must be exactly 4 bytes.");
+			}
+			dataStream.writeRawData(it.key().constData(), it.key().size());
+			dataStream << static_cast<uint32_t>(it.value().size());
+			if(!it.value().isEmpty()) {
+				dataStream.writeRawData(it.value().constData(), it.value().size());
+			}
+		}
 	}
 	dataStream << static_cast<uint32_t>(storedCharacters.size());
 	// Write table of contents
@@ -215,6 +248,32 @@ void PreprocessedFontFace::fromData(QDataStream& dataStream)
 	dataStream >> ascender >> descender >> faceHeight >> maxAdvance >> unitsPerEm;
 	if(version >= 2) {
 		dataStream >> distanceRangeX >> distanceRangeY >> encodingFlags >> midpointAdjustment;
+	}
+	if(version >= 4) {
+		uint32_t tableCount;
+		dataStream >> tableCount;
+		for(uint32_t i = 0; i < tableCount; ++i) {
+			char tag[4];
+			uint32_t tableSize;
+			if(dataStream.readRawData(tag, 4) != 4) {
+				throw std::runtime_error("Truncated OpenType table header.");
+			}
+			dataStream >> tableSize;
+			if(tableSize > static_cast<uint32_t>(std::numeric_limits<int>::max())) {
+				throw std::runtime_error("OpenType table is too large to load.");
+			}
+			const qint64 available = dataStream.device() ? dataStream.device()->bytesAvailable() : -1;
+			if(available >= 0 && static_cast<qint64>(tableSize) > available) {
+				throw std::runtime_error("OpenType table extends past the end of the container.");
+			}
+			QByteArray contents(static_cast<int>(tableSize), '\0');
+			if(tableSize && dataStream.readRawData(contents.data(), static_cast<int>(tableSize)) != static_cast<int>(tableSize)) {
+				throw std::runtime_error("Truncated OpenType table data.");
+			}
+			if(tableSize) {
+				openTypeTables.insert(QByteArray(tag, 4), contents);
+			}
+		}
 	}
 	dataStream >> charCount;
 	this->type = static_cast<SDFType>(tmpType);
@@ -307,6 +366,11 @@ void PreprocessedFontFace::outToFolder(const QString& pattern) const
 			fil.write(it.value().sdf);
 		}
 	}
+}
+
+hb_face_t* PreprocessedFontFace::createHarfBuzzFace() const
+{
+	return HarfBuzzSupport::createFace(openTypeTables);
 }
 
 

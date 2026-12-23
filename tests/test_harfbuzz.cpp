@@ -1,0 +1,206 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include "HarfBuzzSupport.hpp"
+#include "SdfGenerationContextSoft.hpp"
+
+#include <harfbuzz/hb.h>
+#include <harfbuzz/hb-ot.h>
+
+#include <QByteArray>
+#include <QFile>
+#include <QMap>
+#include <QString>
+#include <QStringList>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+namespace {
+
+/// Pick a deterministic system font for the integration test, or return an
+/// empty string so the test can skip cleanly.
+QString testFontPath()
+{
+	const QString fromEnv = QString::fromLocal8Bit(qgetenv("FONTPACKER_TEST_FONT"));
+	if(!fromEnv.isEmpty() && QFile::exists(fromEnv)) return fromEnv;
+	const QStringList candidates = {
+		QStringLiteral("/usr/share/fonts/dejavu/DejaVuSans.ttf"),
+		QStringLiteral("/usr/share/fonts/droid/DroidSans.ttf"),
+		QStringLiteral("/usr/share/fonts/corefonts/arial.ttf"),
+		QStringLiteral("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+		QStringLiteral("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf")
+	};
+	for(const QString& candidate : candidates) {
+		if(QFile::exists(candidate)) return candidate;
+	}
+	return {};
+}
+
+struct ShapedGlyph {
+	uint32_t glyph = 0;
+	int32_t advance = 0;
+	int32_t offset = 0;
+	bool operator==(const ShapedGlyph& other) const {
+		return glyph == other.glyph && advance == other.advance && offset == other.offset;
+	}
+};
+
+std::vector<ShapedGlyph> shapeText(hb_face_t* face, const char* text, uint32_t emPixels)
+{
+	std::vector<ShapedGlyph> result;
+	if(!face) return result;
+	hb_font_t* font = hb_font_create(face);
+	if(!font) return result;
+	hb_ot_font_set_funcs(font);
+	hb_font_set_scale(font, static_cast<int>(emPixels) * 64, static_cast<int>(emPixels) * 64);
+
+	hb_buffer_t* buffer = hb_buffer_create();
+	hb_buffer_add_utf8(buffer, text, -1, 0, -1);
+	hb_buffer_set_direction(buffer, HB_DIRECTION_LTR);
+	hb_buffer_guess_segment_properties(buffer);
+	hb_shape(font, buffer, nullptr, 0);
+
+	unsigned int count = 0;
+	hb_glyph_info_t* info = hb_buffer_get_glyph_infos(buffer, &count);
+	hb_glyph_position_t* position = hb_buffer_get_glyph_positions(buffer, &count);
+	for(unsigned int i = 0; i < count; ++i) {
+		result.push_back(ShapedGlyph{info[i].codepoint, position[i].x_advance, position[i].x_offset});
+	}
+
+	hb_buffer_destroy(buffer);
+	hb_font_destroy(font);
+	return result;
+}
+
+QMap<uint32_t, uint32_t> nominalGlyphMap(hb_face_t* face)
+{
+	QMap<uint32_t, uint32_t> map;
+	hb_font_t* font = hb_font_create(face);
+	if(!font) return map;
+	hb_ot_font_set_funcs(font);
+	for(uint32_t codePoint = 0x20; codePoint < 0x7F; ++codePoint) {
+		hb_codepoint_t glyph = 0;
+		if(hb_font_get_nominal_glyph(font, codePoint, &glyph) && glyph != 0) {
+			map.insert(codePoint, glyph);
+		}
+	}
+	hb_font_destroy(font);
+	return map;
+}
+
+}
+
+TEST_CASE("OpenType tables round-trip into an equivalent HarfBuzz face", "[harfbuzz][v4]")
+{
+	const QString path = testFontPath();
+	if(path.isEmpty()) SKIP("No system test font available.");
+
+	hb_face_t* original = HarfBuzzSupport::openFaceFromFile(path);
+	REQUIRE(original != nullptr);
+	const QMap<QByteArray, QByteArray> tables = HarfBuzzSupport::extractTablesFromFace(original);
+	CHECK(tables.contains(QByteArrayLiteral("cmap")));
+	CHECK(tables.contains(QByteArrayLiteral("head")));
+	CHECK(tables.contains(QByteArrayLiteral("hmtx")));
+	CHECK(tables.contains(QByteArrayLiteral("maxp")));
+	// Outline tables are replaced by the SDF tiles and must not be stored.
+	CHECK_FALSE(tables.contains(QByteArrayLiteral("glyf")));
+	CHECK_FALSE(tables.contains(QByteArrayLiteral("loca")));
+	CHECK_FALSE(tables.contains(QByteArrayLiteral("CFF ")));
+	// extractTablesFromFile agrees with the face-based extraction.
+	const QMap<QByteArray, QByteArray> tablesFromFile = HarfBuzzSupport::extractTablesFromFile(path);
+	const bool sameTables = (tablesFromFile == tables);
+	CHECK(sameTables);
+
+	PreprocessedFontFace face;
+	face.openTypeTables = tables;
+	REQUIRE(face.hasOpenTypeTables());
+	hb_face_t* rebuilt = face.createHarfBuzzFace();
+	REQUIRE(rebuilt != nullptr);
+
+	CHECK(hb_face_get_upem(rebuilt) == hb_face_get_upem(original));
+	CHECK(hb_face_get_glyph_count(rebuilt) == hb_face_get_glyph_count(original));
+
+	const uint32_t em = 1000;
+	const std::vector<ShapedGlyph> originalShaped = shapeText(original, "AV To fi", em);
+	const std::vector<ShapedGlyph> rebuiltShaped = shapeText(rebuilt, "AV To fi", em);
+	REQUIRE_FALSE(originalShaped.empty());
+	REQUIRE(originalShaped.size() == rebuiltShaped.size());
+	for(size_t i = 0; i < originalShaped.size(); ++i) {
+		CHECK(originalShaped[i] == rebuiltShaped[i]);
+	}
+
+	const QMap<uint32_t, uint32_t> glyphMap = nominalGlyphMap(original);
+	REQUIRE(glyphMap.contains(0x41));
+	const KerningMap originalKerning = HarfBuzzSupport::computeKerning(original, glyphMap, em);
+	const KerningMap rebuiltKerning = HarfBuzzSupport::computeKerning(rebuilt, glyphMap, em);
+	const bool sameKerning = (originalKerning == rebuiltKerning);
+	CHECK(sameKerning);
+
+	if(path.contains(QStringLiteral("DroidSans.ttf"))
+	   || path.contains(QStringLiteral("DejaVuSans.ttf"))
+	   || path.contains(QStringLiteral("arial.ttf"))) {
+		// DroidSans only carries GPOS kerning (no legacy kern table), so this
+		// exercises the HarfBuzz positioning path.
+		REQUIRE(originalKerning.contains(0x41));
+		REQUIRE(originalKerning.value(0x41).contains(0x56));
+		CHECK(originalKerning.value(0x41).value(0x56).first < 0.0f);
+		CHECK(HarfBuzzSupport::hasKerningInfo(original));
+	}
+
+	hb_face_destroy(rebuilt);
+	hb_face_destroy(original);
+}
+
+TEST_CASE("Missing font file yields no HarfBuzz tables", "[harfbuzz]")
+{
+	CHECK(HarfBuzzSupport::openFaceFromFile(QStringLiteral("/nonexistent/font.ttf")) == nullptr);
+	CHECK(HarfBuzzSupport::extractTablesFromFile(QStringLiteral("/nonexistent/font.ttf")).isEmpty());
+	CHECK_FALSE(HarfBuzzSupport::hasKerningInfo(nullptr));
+	CHECK(HarfBuzzSupport::computeKerning(nullptr, {}, 100).isEmpty());
+}
+
+TEST_CASE("processFont stores HarfBuzz tables and extracts OpenType kerning", "[harfbuzz][v4][font]")
+{
+	const QString path = testFontPath();
+	if(path.isEmpty()) SKIP("No system test font available.");
+
+	SDFGenerationArguments args;
+	args.mode = SOFTWARE;
+	args.type = SDF;
+	args.distType = Manhattan;
+	args.internalProcessSize = 64;
+	args.intendedSize = 0;
+	args.padding = 8;
+	args.samples_to_check_x = 0;
+	args.samples_to_check_y = 0;
+	args.font_path = path;
+	args.char_min = 0x41; // 'A'
+	args.char_max = 0x57; // exclusive; includes 'V' (0x56)
+	args.msdfgenColouring = false;
+	args.invert = false;
+	args.imageFormat = QByteArrayLiteral("PNG");
+	args.forceRaster = false;
+	args.gammaCorrect = false;
+	args.maximizeInsteadOfAverage = false;
+	args.midpointAdjustment = std::nullopt;
+	args.createMipmaps = false;
+
+	SdfGenerationContextSoft context;
+	PreprocessedFontFace face;
+	context.processFont(face, args);
+
+	CHECK(face.version == PreprocessedFontFace::CURRENT_VERSION);
+	CHECK(face.version == 4u);
+	CHECK(face.hasOpenTypeTables());
+	CHECK(face.openTypeTables.contains(QByteArrayLiteral("cmap")));
+	CHECK(face.storedCharacters.contains(0x41));
+	CHECK(face.storedCharacters.contains(0x56));
+
+	if(path.contains(QStringLiteral("DroidSans.ttf"))
+	   || path.contains(QStringLiteral("DejaVuSans.ttf"))
+	   || path.contains(QStringLiteral("arial.ttf"))) {
+		REQUIRE(face.kerning.contains(0x41));
+		REQUIRE(face.kerning.value(0x41).contains(0x56));
+		CHECK(face.kerning.value(0x41).value(0x56).first < 0.0f);
+	}
+}

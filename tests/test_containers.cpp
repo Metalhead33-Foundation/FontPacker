@@ -145,6 +145,55 @@ TEST_CASE("PreprocessedFontFace CBOR v3 uses double advances and v2 uses integer
 	CHECK(v2Out.storedCharacters.value(0x41).advance_x == Approx(12.75f));
 }
 
+TEST_CASE("PreprocessedFontFace v4 binary round-trip preserves OpenType tables", "[binary][v4]")
+{
+	PreprocessedFontFace face = test::makeFace(4);
+	face.openTypeTables.insert(QByteArrayLiteral("GPOS"), QByteArray::fromHex("00010000"));
+	face.openTypeTables.insert(QByteArrayLiteral("cmap"), QByteArray::fromHex("deadbeef"));
+	const PreprocessedFontFace out = test::fontFromBinary(test::fontToBinary(face));
+
+	CHECK(out.version == 4);
+	REQUIRE(out.openTypeTables.size() == 2);
+	CHECK(out.hasOpenTypeTables());
+	CHECK(out.openTypeTables.value(QByteArrayLiteral("GPOS")) == QByteArray::fromHex("00010000"));
+	CHECK(out.openTypeTables.value(QByteArrayLiteral("cmap")) == QByteArray::fromHex("deadbeef"));
+	// Version 4 keeps the version 3 float advances.
+	CHECK(out.storedCharacters.value(0x41).advance_x == Approx(12.75f));
+	CHECK(out.storedCharacters.value(0x41).advance_y == Approx(0.25f));
+}
+
+TEST_CASE("PreprocessedFontFace v4 CBOR round-trip preserves OpenType tables", "[cbor][v4]")
+{
+	PreprocessedFontFace face = test::makeFace(4);
+	face.openTypeTables.insert(QByteArrayLiteral("GSUB"), QByteArray::fromHex("0102"));
+	face.openTypeTables.insert(QByteArrayLiteral("OS/2"), QByteArray::fromHex("0304"));
+	const QCborMap map = face.toCbor();
+	REQUIRE(map.contains(OPENTYPE_TABLES_KEY));
+
+	PreprocessedFontFace out;
+	out.fromCbor(map);
+	CHECK(out.version == 4);
+	REQUIRE(out.openTypeTables.size() == 2);
+	CHECK(out.openTypeTables.value(QByteArrayLiteral("GSUB")) == QByteArray::fromHex("0102"));
+	CHECK(out.openTypeTables.value(QByteArrayLiteral("OS/2")) == QByteArray::fromHex("0304"));
+}
+
+TEST_CASE("Older font face versions do not write OpenType tables", "[binary][v3][compat]")
+{
+	PreprocessedFontFace face = test::makeFace(3);
+	face.openTypeTables.insert(QByteArrayLiteral("GPOS"), QByteArray::fromHex("00010000"));
+	const PreprocessedFontFace out = test::fontFromBinary(test::fontToBinary(face));
+	CHECK(out.version == 3);
+	CHECK(out.openTypeTables.isEmpty());
+}
+
+TEST_CASE("A face without tables cannot create a HarfBuzz face", "[v4][harfbuzz]")
+{
+	const PreprocessedFontFace face = test::makeFace(4);
+	CHECK_FALSE(face.hasOpenTypeTables());
+	CHECK(face.createHarfBuzzFace() == nullptr);
+}
+
 TEST_CASE("StoredVectorImage binary and CBOR round-trips preserve metadata and mipmaps", "[binary][cbor][wodi]")
 {
 	StoredVectorImage image;
