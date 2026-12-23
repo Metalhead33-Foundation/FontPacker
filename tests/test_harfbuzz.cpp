@@ -2,15 +2,18 @@
 
 #include "HarfBuzzSupport.hpp"
 #include "SdfGenerationContextSoft.hpp"
+#include "test_helpers.hpp"
 
 #include <harfbuzz/hb.h>
 #include <harfbuzz/hb-ot.h>
 
 #include <QByteArray>
+#include <QCborMap>
 #include <QFile>
 #include <QMap>
 #include <QString>
 #include <QStringList>
+#include <QTemporaryDir>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -88,6 +91,43 @@ QMap<uint32_t, uint32_t> nominalGlyphMap(hb_face_t* face)
 	return map;
 }
 
+bool sameShaped(const std::vector<ShapedGlyph>& lhs, const std::vector<ShapedGlyph>& rhs)
+{
+	if(lhs.size() != rhs.size()) return false;
+	for(size_t i = 0; i < lhs.size(); ++i) {
+		if(!(lhs[i] == rhs[i])) return false;
+	}
+	return true;
+}
+
+/// Build a v4 font face carrying only the stored OpenType tables (no SDF glyphs).
+PreprocessedFontFace makeFaceWithTables(const QMap<QByteArray, QByteArray>& tables)
+{
+	PreprocessedFontFace face;
+	face.version = 4;
+	face.fontFamilyName = QStringLiteral("HarfBuzzTest");
+	face.type = SDF;
+	face.distType = Manhattan;
+	face.hasVert = false;
+	face.setImageFormat(QByteArrayLiteral("PNG"));
+	face.bitmap_logical_size = 64;
+	face.bitmap_size = 64;
+	face.bitmap_padding = 8;
+	face.unitsPerEm = 2048;
+	face.openTypeTables = tables;
+	return face;
+}
+
+const std::vector<const char*>& shapingSamples()
+{
+	static const std::vector<const char*> samples = {
+		"AV To fi",
+		"office ffi",
+		"WAVE Hello 123"
+	};
+	return samples;
+}
+
 }
 
 TEST_CASE("OpenType tables round-trip into an equivalent HarfBuzz face", "[harfbuzz][v4]")
@@ -151,6 +191,84 @@ TEST_CASE("OpenType tables round-trip into an equivalent HarfBuzz face", "[harfb
 	hb_face_destroy(original);
 }
 
+TEST_CASE("A loaded v4 container's tables feed HarfBuzz without the original font", "[harfbuzz][v4][container]")
+{
+	const QString path = testFontPath();
+	if(path.isEmpty()) SKIP("No system test font available.");
+
+	// Copy the font to a temporary location and then delete it, so the
+	// reconstructed face cannot rely on the original file existing.
+	QTemporaryDir tempDir;
+	REQUIRE(tempDir.isValid());
+	const QString tempFont = tempDir.filePath(QStringLiteral("shipped-font.ttf"));
+	REQUIRE(QFile::copy(path, tempFont));
+
+	hb_face_t* original = HarfBuzzSupport::openFaceFromFile(tempFont);
+	REQUIRE(original != nullptr);
+	const QMap<QByteArray, QByteArray> tables = HarfBuzzSupport::extractTablesFromFace(original);
+	const unsigned int upem = hb_face_get_upem(original);
+	const unsigned int glyphCount = hb_face_get_glyph_count(original);
+	const QMap<uint32_t, uint32_t> glyphMap = nominalGlyphMap(original);
+	REQUIRE(glyphMap.contains(0x41));
+
+	const uint32_t em = 1000;
+	std::vector<std::vector<ShapedGlyph>> expectedShaped;
+	for(const char* sample : shapingSamples()) {
+		expectedShaped.push_back(shapeText(original, sample, em));
+		REQUIRE_FALSE(expectedShaped.back().empty());
+	}
+	const KerningMap expectedKerning = HarfBuzzSupport::computeKerning(original, glyphMap, em);
+	hb_face_destroy(original);
+	REQUIRE(QFile::remove(tempFont));
+	REQUIRE_FALSE(QFile::exists(tempFont));
+
+	const PreprocessedFontFace source = makeFaceWithTables(tables);
+
+	// Binary round-trip of the real tables.
+	const QByteArray binary = test::fontToBinary(source);
+	PreprocessedFontFace fromBinary = test::fontFromBinary(binary);
+	CHECK(fromBinary.version == 4u);
+	const bool binaryTablesMatch = (fromBinary.openTypeTables == tables);
+	CHECK(binaryTablesMatch);
+
+	// CBOR round-trip of the real tables.
+	PreprocessedFontFace fromCbor;
+	fromCbor.fromCbor(source.toCbor());
+	CHECK(fromCbor.version == 4u);
+	const bool cborTablesMatch = (fromCbor.openTypeTables == tables);
+	CHECK(cborTablesMatch);
+
+	// Both deserialized faces must be able to feed HarfBuzz.
+	for(PreprocessedFontFace* loaded : { &fromBinary, &fromCbor }) {
+		hb_face_t* rebuilt = loaded->createHarfBuzzFace();
+		REQUIRE(rebuilt != nullptr);
+		// Drop the container bytes: the HarfBuzz face must own its tables.
+		loaded->openTypeTables.clear();
+
+		const QMap<QByteArray, QByteArray> rebuiltTables = HarfBuzzSupport::extractTablesFromFace(rebuilt);
+		const bool tablesExposed = (rebuiltTables == tables);
+		CHECK(tablesExposed);
+
+		CHECK(hb_face_get_upem(rebuilt) == upem);
+		CHECK(hb_face_get_glyph_count(rebuilt) == glyphCount);
+		const bool sameGlyphMap = (nominalGlyphMap(rebuilt) == glyphMap);
+		CHECK(sameGlyphMap);
+
+		const std::vector<const char*>& samples = shapingSamples();
+		for(size_t i = 0; i < samples.size(); ++i) {
+			const std::vector<ShapedGlyph> shaped = shapeText(rebuilt, samples[i], em);
+			const bool matches = sameShaped(expectedShaped[i], shaped);
+			CHECK(matches);
+		}
+
+		const KerningMap kerning = HarfBuzzSupport::computeKerning(rebuilt, glyphMap, em);
+		const bool sameKerning = (kerning == expectedKerning);
+		CHECK(sameKerning);
+
+		hb_face_destroy(rebuilt);
+	}
+}
+
 TEST_CASE("Missing font file yields no HarfBuzz tables", "[harfbuzz]")
 {
 	CHECK(HarfBuzzSupport::openFaceFromFile(QStringLiteral("/nonexistent/font.ttf")) == nullptr);
@@ -203,4 +321,24 @@ TEST_CASE("processFont stores HarfBuzz tables and extracts OpenType kerning", "[
 		REQUIRE(face.kerning.value(0x41).contains(0x56));
 		CHECK(face.kerning.value(0x41).value(0x56).first < 0.0f);
 	}
+
+	// The generated container must survive serialization/reload and still feed
+	// HarfBuzz identically to the original font.
+	const PreprocessedFontFace reloaded = test::fontFromBinary(test::fontToBinary(face));
+	CHECK(reloaded.version == 4u);
+	const bool tablesReloaded = (reloaded.openTypeTables == face.openTypeTables);
+	CHECK(tablesReloaded);
+
+	hb_face_t* rebuilt = reloaded.createHarfBuzzFace();
+	REQUIRE(rebuilt != nullptr);
+	hb_face_t* reference = HarfBuzzSupport::openFaceFromFile(path);
+	REQUIRE(reference != nullptr);
+	const uint32_t em = args.internalProcessSize - args.padding;
+	const std::vector<ShapedGlyph> referenceShaped = shapeText(reference, "AV", em);
+	const std::vector<ShapedGlyph> rebuiltShaped = shapeText(rebuilt, "AV", em);
+	REQUIRE_FALSE(referenceShaped.empty());
+	const bool sameShaping = sameShaped(referenceShaped, rebuiltShaped);
+	CHECK(sameShaping);
+	hb_face_destroy(reference);
+	hb_face_destroy(rebuilt);
 }
